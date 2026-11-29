@@ -8,14 +8,29 @@ cd "$(dirname "$0")/.."
 full_gate() (
   exec 9>&-
   set -e
+  export PATH="$HOME/.local/bin:$PATH"
   if command -v mise >/dev/null 2>&1; then
     go_command=(mise exec go@1.21 --)
     ruby_command=(mise exec ruby@3.0 --)
+    java_command=(mise exec java@temurin-17 --)
+    dotnet_command=(mise exec dotnet@8 --)
   else
     go_command=()
     ruby_command=()
+    java_command=()
+    dotnet_command=()
   fi
-  (cd 'go' && "${go_command[@]}" go vet ./... && "${go_command[@]}" go test ./...) && (cd 'packages/python' && ./.venv/bin/python -m ruff check . && ./.venv/bin/python -m pytest) && (cd 'packages/ruby' && "${ruby_command[@]}" bundle exec ruby -S rubocop && "${ruby_command[@]}" bundle exec ruby -S rspec) && (cd 'packages/ts' && npm run typecheck && npm run lint && npm run test)
+  (cd 'go' && files=$("${go_command[@]}" gofmt -l .) && if [ -n "$files" ]; then printf '%s\n' "$files" >&2; exit 1; fi)
+  (cd 'go' && "${go_command[@]}" go vet ./... && "${go_command[@]}" go test -race -count=1 ./... && GOTOOLCHAIN=go1.26.0 golangci-lint run)
+  (cd 'packages/python' && ./.venv/bin/python -m ruff check . && ./.venv/bin/python -m mypy src && ./.venv/bin/python -m pytest)
+  (cd 'packages/ruby' && "${ruby_command[@]}" bundle exec ruby -S rubocop && "${ruby_command[@]}" bundle exec ruby -S rspec)
+  (cd 'packages/ts' && npm run typecheck && npm run lint && npm test)
+  (cd 'packages/java' && "${java_command[@]}" ./gradlew test --no-daemon)
+  composer cs-check
+  composer phpstan -- --no-progress
+  composer test -- --colors=never
+  (cd 'packages/csharp' && "${dotnet_command[@]}" dotnet restore && "${dotnet_command[@]}" dotnet build --configuration Release --no-restore && "${dotnet_command[@]}" dotnet test --configuration Release --no-build --logger 'console;verbosity=normal')
+  packages/python/.venv/bin/python bin/check_parity.py
 )
 
 paths=()

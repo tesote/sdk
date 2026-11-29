@@ -22,11 +22,11 @@ Each SDK is independently implemented, tested, versioned, and released. Do not s
 
 | Purpose | Command | Scope |
 |---|---|---|
-| Set up local dependencies | `./bin/setup` | Go, Python, Ruby, TypeScript |
-| Aggregate check | `./bin/check` | Go, Python, Ruby, TypeScript only |
+| Set up local dependencies | `./bin/setup` | All SDKs and parity dependencies |
+| Aggregate check | `./bin/check` | All SDKs and parity |
 | Validate cross-language parity | `python3 bin/check_parity.py` | All SDK contract inputs |
 
-`./bin/check` is not the complete CI gate. It currently omits Java, PHP, and C#. Run the affected package gate below. CI workflows in `.github/workflows/` are the authoritative package gates and release definitions.
+`./bin/check` runs the package checks with local toolchains, not the CI runtime matrices. CI workflows in `.github/workflows/` are the authoritative package gates and release definitions. Setup installs golangci-lint v2.15.0 with Go 1.26; the SDK remains compatible with Go 1.21. CI uses the floating latest linter version. With mise, setup installs Java 17 and .NET 8. Setup uses an existing PHP 8.1 or newer with Composer and required extensions, or installs the Debian packages using apt-get and noninteractive sudo. Composer runs at the repository root. Without mise, install Java and .NET separately.
 
 | SDK | Package gate |
 |---|---|
@@ -34,8 +34,8 @@ Each SDK is independently implemented, tested, versioned, and released. Do not s
 | Python | `cd packages/python && pip install -e .[test] && ruff check . && mypy src && pytest` |
 | Ruby | `cd packages/ruby && bundle install && bundle exec rubocop && bundle exec rspec` |
 | Java | `cd packages/java && ./gradlew test --no-daemon` |
-| PHP | `cd packages/php && composer install --no-interaction --no-progress --prefer-dist && composer cs-check && composer phpstan -- --no-progress && composer test -- --colors=never` |
-| Go | `cd go && test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./...` |
+| PHP | `composer install --no-interaction --no-progress --prefer-dist && composer cs-check && composer phpstan -- --no-progress && composer test -- --colors=never` |
+| Go | `cd go && test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./... && golangci-lint run` |
 | C# / .NET | `cd packages/csharp && dotnet restore && dotnet build --configuration Release --no-restore && dotnet test --configuration Release --no-build` |
 
 ## Structure
