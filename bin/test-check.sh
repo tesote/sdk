@@ -13,9 +13,17 @@ name=${0##*/}
 printf '%s:%s:%s\n' "${PWD##*/}" "$name" "$*" >> "$LOG"
 if [ "${FAIL_MATCH:-}" != '' ] && [[ "$name $*" == *"$FAIL_MATCH"* ]]; then exit 42; fi
 if [ "$name" = sudo ]; then shift; "$@"; exit $?; fi
-if [ "$name" = apt-get ] && [ "${1:-}" = install ]; then touch "$HOME/php-ready"; fi
-if [ "$name" = php ] || [ "$name" = composer ]; then
-  [ -f "$HOME/php-ready" ] || exit 1
+if [ "$name" = apt-get ] && [ "${1:-}" = install ]; then
+  for package in "$@"; do
+    if [ "$package" = "${OMIT_PACKAGE:-}" ]; then continue; fi
+    case "$package" in php-cli|php-curl|php-xml|php-mbstring|composer) touch "$HOME/$package" ;; esac
+  done
+fi
+if [ "$name" = php ]; then
+  for package in php-cli php-curl php-xml php-mbstring; do [ -f "$HOME/$package" ] || exit 1; done
+fi
+if [ "$name" = composer ]; then
+  [ -f "$HOME/composer" ] || exit 1
 fi
 if [ "$name" = mise ]; then
   if [ "${1:-}" = install ]; then
@@ -24,12 +32,14 @@ if [ "$name" = mise ]; then
         php@*|composer@*) echo "unsupported mise tool: $tool" >&2; exit 1 ;;
         java@*) ln -sf stub "$HOME/.local/bin/java" ;;
         dotnet@*) ln -sf stub "$HOME/.local/bin/dotnet" ;;
+        go@1.26) touch "$HOME/go-1.26" ;;
       esac
     done
     exit 0
   fi
   if [ "${1:-}" = exec ]; then
     version=$2
+    if [ "$version" = go@1.26 ]; then [ -f "$HOME/go-1.26" ] || exit 1; fi
     shift
     while [ "$1" != -- ]; do shift; done
     shift
@@ -49,7 +59,7 @@ if [ "$name" = golangci-lint ] && [ "${1:-}" = version ]; then
   echo 'golangci-lint has version 2.15.0'
 fi
 if [ "$name" = golangci-lint ] && [ "${1:-}" = run ]; then
-  [ "${GOTOOLCHAIN:-}" = go1.26.0 ] || exit 1
+  [ "${STUB_GO_VERSION:-}" = go@1.26 ] || exit 1
 fi
 if [ "$name" = python ] && [ "${1:-}" = -m ] && [ "${2:-}" = venv ]; then
   mkdir -p .venv/bin
@@ -63,16 +73,33 @@ cp "$tmp/tools/stub" "$HOME/.local/bin/stub"
 for name in mise go gofmt python bundle npm php composer apt-get sudo; do ln -s stub "$tmp/tools/$name"; done
 cp "$tmp/tools/stub" "$tmp/repo/packages/java/gradlew"
 cd "$tmp/repo"
+for missing in php-xml composer; do
+  rm -f "$HOME/"{php-cli,php-curl,php-xml,php-mbstring,composer}
+  for package in php-cli php-curl php-xml php-mbstring composer; do
+    if [ "$package" != "$missing" ]; then apt-get install "$package"; fi
+  done
+  if [ "$missing" = composer ]; then probe=composer; else probe=php; fi
+  if "$probe" -r; then echo "incomplete install accepted: $missing" >&2; exit 1; fi
+  rm -f "$HOME/"{php-cli,php-curl,php-xml,php-mbstring,composer}
+  if OMIT_PACKAGE="$missing" ./bin/setup; then
+    echo "setup accepted incomplete install: $missing" >&2
+    exit 1
+  fi
+done
+rm -f "$HOME/"{php-cli,php-curl,php-xml,php-mbstring,composer}
+: > "$LOG"
 ./bin/setup
+rm "$HOME/go-1.26"
 ./bin/setup
+[ -f "$HOME/go-1.26" ] || { echo 'setup did not provision Go for installed linter' >&2; exit 1; }
 [ "$(grep -c 'go:install .*golangci-lint' "$LOG")" -eq 1 ]
 [ "$(grep -c 'apt-get:install' "$LOG")" -eq 1 ]
-rm "$HOME/php-ready"
+rm "$HOME/php-xml"
 if FAIL_MATCH='apt-get install' ./bin/setup; then
   echo 'setup installation failure not propagated' >&2
   exit 1
 fi
-touch "$HOME/php-ready"
+touch "$HOME/php-xml"
 for failure in 'mise install java@temurin-17' 'php -r' 'composer install'; do
   if FAIL_MATCH="$failure" ./bin/setup; then
     echo "setup failure not propagated: $failure" >&2

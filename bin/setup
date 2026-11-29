@@ -6,7 +6,7 @@ if command -v mise >/dev/null 2>&1; then
   go_command=(mise exec go@1.21 --)
   ruby_command=(mise exec ruby@3.0 --)
   mise install
-  mise install java@temurin-17 dotnet@8
+  mise install java@temurin-17 dotnet@8 go@1.26
   (cd 'go' && "${go_command[@]}" go mod download)
   (cd 'packages/python' && mise exec python@3.9 -- python -m venv .venv)
 else
@@ -40,7 +40,6 @@ fi
 if ! command -v golangci-lint >/dev/null 2>&1 || ! golangci-lint version | grep -q 'version 2\.15\.0\([[:space:]]\|$\)'; then
   mkdir -p "$HOME/.local/bin"
   if command -v mise >/dev/null 2>&1; then
-    mise install go@1.26
     GOBIN="$HOME/.local/bin" mise exec go@1.26 -- go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
   else
     GOBIN="$HOME/.local/bin" GOTOOLCHAIN=go1.26.0 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
