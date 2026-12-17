@@ -157,12 +157,19 @@ describe('built package entry points', () => {
           ? import(pathToFileURL(join(dir, name + '.js')).href)
           : require(join(dir, name + '.cjs'));
         const root = await load('index');
+        const exported = (namespace, name, label) => {
+          assert.equal(typeof namespace[name], 'function', format + ' ' + label + ' exports ' + name);
+          return namespace[name];
+        };
+        const ConfigError = exported(root, 'ConfigError', 'root');
+        const NetworkError = exported(root, 'NetworkError', 'root');
         for (const version of ['v1', 'v2']) {
           const sub = await load(version + '/index');
           const name = version === 'v1' ? 'V1Client' : 'V2Client';
-          assert.equal(sub[name], root[name], format + ' ' + name);
-          assert.ok(new sub[name]({apiKey: 'k'}) instanceof root[name]);
-          assert.throws(() => new sub[name]({apiKey: ''}), root.ConfigError);
+          const Client = exported(root, name, 'root');
+          assert.equal(exported(sub, name, version), Client, format + ' ' + name);
+          assert.ok(new Client({apiKey: 'k'}) instanceof Client);
+          assert.throws(() => new Client({apiKey: ''}), ConfigError);
           const mappings = {
             UNAUTHORIZED: 'UnauthorizedError', API_KEY_REVOKED: 'ApiKeyRevokedError',
             WORKSPACE_SUSPENDED: 'WorkspaceSuspendedError', ACCOUNT_DISABLED: 'AccountDisabledError',
@@ -180,15 +187,16 @@ describe('built package entry points', () => {
             BANK_UNDER_MAINTENANCE: 'BankUnderMaintenanceError', INTERNAL_ERROR: 'InternalServerError'
           };
           for (const [code, errorName] of Object.entries(mappings)) {
-            const client = new sub[name]({apiKey: 'k', fetch: async () => new Response(
+            const ErrorClass = exported(root, errorName, 'root');
+            const client = new Client({apiKey: 'k', fetch: async () => new Response(
               JSON.stringify({error_code: code, error: 'denied'}),
               {status: 400, headers: {'content-type': 'application/json'}}
             )});
-            await assert.rejects(client.accounts.list(), root[errorName], code);
+            await assert.rejects(client.accounts.list(), ErrorClass, code);
           }
-          const network = new sub[name]({apiKey: 'k', retryPolicy: {maxAttempts: 1},
+          const network = new Client({apiKey: 'k', retryPolicy: {maxAttempts: 1},
             fetch: async () => { throw new Error('network failure'); }});
-          await assert.rejects(network.accounts.list(), root.NetworkError);
+          await assert.rejects(network.accounts.list(), NetworkError);
         }
       `;
       for (const format of ['esm', 'cjs']) {
