@@ -31,11 +31,11 @@
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check src test",
-    "lint:fix": "biome check --write src test",
-    "format": "biome format --write src test",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "lint": "biome check src test scripts",
+    "lint:fix": "biome check --write src test scripts",
+    "format": "biome format --write src test scripts",
+    "test": "node scripts/run-tests.mjs run",
+    "test:watch": "node scripts/run-tests.mjs"
   },
   "engines": {
     "node": ">=18"
@@ -62,7 +62,7 @@
     "@types/node": "^26.6",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
-    "vitest": "3.2.6"
+    "vitest": "5.1.2"
   },
   "overrides": {
     "nanoid": ">=3.3.18 <4",
