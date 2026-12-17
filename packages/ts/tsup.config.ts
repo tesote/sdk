@@ -13,7 +13,7 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   minify: false,
-  splitting: false,
+  splitting: true,
   treeshake: true,
   outExtension({ format }) {
     return { js: format === 'cjs' ? '.cjs' : '.js' };
