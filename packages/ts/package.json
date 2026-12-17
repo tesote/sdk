@@ -58,9 +58,9 @@
     "provenance": true
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@types/node": "^26.6",
-    "tsup": "^9.0",
+    "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "5.1.2"
   },
