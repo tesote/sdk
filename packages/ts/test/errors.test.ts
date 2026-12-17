@@ -130,7 +130,15 @@ describe('built package entry points', () => {
   it('shares client and error identities in both module formats', () => {
     const directory = mkdtempSync(join(tmpdir(), 'tesote-sdk-'));
     try {
-      execFileSync('npm', ['run', 'build', '--', '--out-dir', directory], { stdio: 'pipe' });
+      // why: a bare `npm` is a .cmd shim on Windows, which execFileSync cannot launch without
+      // a shell; the npm JavaScript entry point runs on the current node binary everywhere.
+      const npmCli = process.env.npm_execpath;
+      if (npmCli === undefined) {
+        throw new Error('npm_execpath is not set: run this test through npm test.');
+      }
+      execFileSync(process.execPath, [npmCli, 'run', 'build', '--', '--out-dir', directory], {
+        stdio: 'pipe',
+      });
       writeFileSync(join(directory, 'package.json'), '{"type":"module"}');
       const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
       expect(manifest.engines.node).toBe('>=18');
