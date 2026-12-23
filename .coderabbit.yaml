@@ -101,6 +101,7 @@ reviews:
 
     - path: "go/**/*.go"
       instructions: |
+        - Public API surface: back-compat is permanent. Removing or renaming an exported symbol in any version is a breaking change. Flag it.
         - Go 1.21 floor. No generics-heavy patterns where a plain interface suffices.
         - Runtime deps: net/http + encoding/json only. Flag any go.mod additions.
         - Errors are typed structs implementing the error interface; use errors.As/Is, never string-matching.
