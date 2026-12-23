@@ -116,7 +116,7 @@ reviews:
 
     - path: "spec/**/*"
       instructions: |
-        - Cross-language parity spec — any change here must land identical in all 7 SDKs or parity-check.yml fails.
+        - Any method or error added to spec/parity.yaml must exist in all 7 SDKs or parity-check.yml fails. That check matches names only and never reads the OpenAPI snapshots: compare those with the SDKs yourself.
         - Flag PRs that touch spec/ but only modify one language.
 
     - path: "**/CHANGELOG.md"

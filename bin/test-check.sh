@@ -3,6 +3,7 @@
 # pin what the Composer archive ships.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+python=$(command -v python3)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/repo/bin" "$tmp/repo/go" "$tmp/repo/packages/"{python,ruby,ts,java,csharp} "$tmp/tools" "$tmp/home"
@@ -142,14 +143,45 @@ expect 'full_forced (spec/parity.yaml)' "$every" packages/ts/src/client.ts spec/
 expect 'full_forced (bin/check)' "$every" bin/check
 expect 'full_forced (packages/rust/lib.rs)' "$every" packages/rust/lib.rs
 expect 'full_forced (packages/ts/../../spec/parity.yaml)' "$every" packages/ts/../../spec/parity.yaml
+expect 'full_forced (packages/go/client.go)' "$every" packages/go/client.go
+expect 'full_forced (packages/ts java/file)' "$every" 'packages/ts java/file'
+expect 'full_forced (an empty path)' "$every" ''
+expect 'full_forced (.)' "$every" .
+expect narrow "$every" go packages/python packages/ruby packages/ts packages/java packages/php packages/csharp
+(cd go && : > "$LOG" && [ "$(../bin/check client.go | sed -n 1p)" = 'dz-gate-scope: narrow' ] && [ "$(ran)" = 'go parity ' ]) ||
+  { echo 'a path is not read from the directory bin/check was called in' >&2; exit 1; }
+
+# One SDK runs beside a full gate; more than one waits for it.
+if command -v flock >/dev/null 2>&1; then
+  exec 8<"/tmp/tesote-sdk-check.lock"
+  if flock -n 8; then
+    timeout 20 ./bin/check packages/ts/a.ts >/dev/null || { echo 'a one-SDK run waited for the lock' >&2; exit 1; }
+    if timeout 3 ./bin/check go packages/ts >/dev/null; then echo 'a two-SDK run ignored the lock' >&2; exit 1; fi
+    flock -u 8
+  fi
+  exec 8<&-
+fi
 if FAIL_MATCH='npm test' ./bin/check packages/ts/src/client.ts; then
   echo 'narrow gate failure not propagated' >&2
   exit 1
 fi
 
 archived=$(git -C "$root" archive --worktree-attributes HEAD | tar t)
-grep -qx 'packages/php/src/Transport.php' <<< "$archived" || { echo 'Composer archive lacks the PHP source' >&2; exit 1; }
+for file in composer.json LICENSE README.md packages/php/src/Transport.php; do
+  grep -qx "$file" <<< "$archived" || { echo "Composer archive lacks $file" >&2; exit 1; }
+done
 if stray=$(grep -vE '^(composer\.json|LICENSE|README\.md|packages/|packages/php/(src/.*|\.gitignore|CHANGELOG\.md|LICENSE|README\.md|VERSION)?)$' <<< "$archived"); then
   printf 'Composer archive ships files it should not; see .gitattributes:\n%s\n' "$stray" >&2
   exit 1
 fi
+
+# The real parity check, not the stub: it reads the Go SDK, and a missing SDK fails.
+"$python" "$root/bin/check_parity.py" | grep -qx '## go: OK' || { echo 'parity did not check the Go SDK' >&2; exit 1; }
+mkdir -p "$tmp/no-go/bin"
+cp "$root/bin/check_parity.py" "$tmp/no-go/bin/"
+ln -s "$root/spec" "$root/packages" "$tmp/no-go/"
+if report=$("$python" "$tmp/no-go/bin/check_parity.py" 2>/dev/null); then
+  echo 'parity passed without the Go SDK' >&2
+  exit 1
+fi
+grep -qx '## go: FAIL' <<< "$report" || { echo 'parity did not report the missing Go SDK' >&2; exit 1; }

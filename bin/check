@@ -2,8 +2,10 @@
 # one-command check (typecheck + lint + test): established by the developerz.ai maintainer agent for the maintainers of this repository. One command; adjust as the repo grows.
 #   bin/check <path>...   the gate of each SDK the paths belong to, plus parity. A path no
 #                         single SDK owns (spec/, bin/, workflows, unknown) runs the full gate
-#   bin/check [--full]    the full gate, one run at a time on this machine
+#   bin/check [--full]    the full gate
+# A run of more than one SDK waits for any other on this machine.
 set -euo pipefail
+called_from=$PWD
 cd "$(dirname "$0")/.."
 
 all_sdks=(go python ruby ts java php csharp)
@@ -52,7 +54,6 @@ run_gate() (
 
 paths=()
 full=0
-forced=""
 literal=0
 for arg in "$@"; do
   if [ "$literal" = 1 ]; then paths+=("$arg"); continue; fi
@@ -64,40 +65,50 @@ for arg in "$@"; do
   esac
 done
 if [ "$full" = 1 ]; then paths=(); fi
+# The SDK that owns "$1", "shared" for one no single SDK owns, "docs" for one no gate reads.
+owner_of() {
+  local path=$1 sdk
+  case "$path" in
+    '' | *..*) echo shared; return ;;
+    /*) ;;
+    .) path=$called_from/ ;;
+    *) path=$called_from/${path#./} ;;
+  esac
+  path=${path#"$PWD/"}
+  case "$path" in
+    go | go/*) echo go; return ;;
+    composer.json) echo php; return ;;
+    docs/* | README.md | CLAUDE.md | AGENTS.md) echo docs; return ;;
+  esac
+  for sdk in python ruby ts java php csharp; do
+    case "$path" in "packages/$sdk" | "packages/$sdk"/*) echo "$sdk"; return ;; esac
+  done
+  echo shared
+}
+
+sdks=("${all_sdks[@]}")
 if [ "${#paths[@]}" -gt 0 ]; then
   touched=" "
   for path in "${paths[@]}"; do
-    path=${path#"$PWD/"}
-    case "${path#./}" in
-      *..*) forced=$path ;;
-      go | go/*) touched="${touched}go " ;;
-      composer.json) touched="${touched}php " ;;
-      packages/*)
-        sdk=${path#./}
-        sdk=${sdk#packages/}
-        sdk=${sdk%%/*}
-        case " ${all_sdks[*]} " in
-          *" $sdk "*) touched="$touched$sdk " ;;
-          *) forced=$path ;;
-        esac
-        ;;
-      docs/* | README.md | CLAUDE.md | AGENTS.md) ;;
-      *) forced=$path ;;
-    esac
-    if [ -n "$forced" ]; then break; fi
+    owner=$(owner_of "$path")
+    if [ "$owner" = shared ]; then break; fi
+    touched="$touched$owner "
   done
-  if [ -z "$forced" ]; then
+  if [ "$owner" = shared ]; then
+    echo "dz-gate-scope: full_forced (${path:-an empty path})"
+  else
     echo "dz-gate-scope: narrow"
     sdks=()
     for sdk in "${all_sdks[@]}"; do
       case "$touched" in *" $sdk "*) sdks+=("$sdk") ;; esac
     done
-    run_gate ${sdks[@]+"${sdks[@]}"}
-    exit 0
   fi
-  echo "dz-gate-scope: full_forced ($forced)"
 fi
-# The full gate, one run at a time on this machine: parallel full suites exhaust its
+if [ "${#sdks[@]}" -le 1 ]; then
+  run_gate ${sdks[@]+"${sdks[@]}"}
+  exit 0
+fi
+# More than one SDK: one run at a time on this machine, because parallel suites exhaust its
 # memory. A second run waits here. The gate itself does not inherit the lock.
 lock="/tmp/tesote-sdk-check.lock"
 { : >>"$lock"; } 2>/dev/null || true
@@ -118,4 +129,4 @@ if command -v flock >/dev/null 2>&1 && [ -r "$lock" ]; then
     fi
   done
 fi
-run_gate "${all_sdks[@]}"
+run_gate "${sdks[@]}"
