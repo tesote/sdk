@@ -21,7 +21,7 @@ Seven SDKs: Go (`go`), Python, Ruby, TypeScript, Java, PHP and C# (`packages/<la
 
 - `.github/workflows/<lang>.yml` runs one SDK's matrix. A `spec/` change runs all seven.
 - `bin/check_parity.py` matches method and error names from `spec/parity.yaml`. It does not read the OpenAPI snapshots or check behaviour.
-- A version bump on `main` publishes to a public registry and cannot be taken back: check it against the changelog.
+- A version on `main` with no tag publishes to a public registry once its tests pass, unless its changelog entry says `unreleased`. It cannot be taken back: check the version against the changelog.
 
 ## Never flag
 
