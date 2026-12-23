@@ -27,6 +27,12 @@ env:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its running tests. A push to main can release and a
+# re-run can be of an old commit, so each gets a group of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 defaults:
   run:
     working-directory: packages/ts
@@ -34,6 +40,7 @@ defaults:
 jobs:
   test:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:

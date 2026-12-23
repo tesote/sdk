@@ -7,10 +7,18 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   parity:
     name: cross-language parity
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -25,3 +33,6 @@ jobs:
 
       - name: Run parity check
         run: python3 bin/check_parity.py
+
+      - name: Test bin/check, bin/setup and the Composer archive
+        run: bash bin/test-check.sh

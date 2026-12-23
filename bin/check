@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # one-command check (typecheck + lint + test): established by the developerz.ai maintainer agent for the maintainers of this repository. One command; adjust as the repo grows.
-#   bin/check <path>...   no fast gate in this repository yet: runs the full gate
-#   bin/check [--full]    the full gate, one run at a time on this machine
+#   bin/check <path>...   the gate of each SDK the paths belong to, plus parity. A path no
+#                         single SDK owns (spec/, bin/, workflows, unknown) runs the full gate
+#   bin/check [--full]    the full gate
+# A run of more than one SDK waits for any other on this machine.
 set -euo pipefail
+called_from=$PWD
 cd "$(dirname "$0")/.."
 
-full_gate() (
+all_sdks=(go python ruby ts java php csharp)
+
+# The gate of each SDK named in "$@", then parity.
+run_gate() (
   exec 9>&-
   set -e
   export PATH="$HOME/.local/bin:$PATH"
@@ -22,22 +28,32 @@ full_gate() (
     java_command=()
     dotnet_command=()
   fi
-  (cd 'go' && files=$("${go_command[@]}" gofmt -l .) && if [ -n "$files" ]; then printf '%s\n' "$files" >&2; exit 1; fi)
-  (cd 'go' && "${go_command[@]}" go vet ./... && "${go_command[@]}" go test -race -count=1 ./... && GOTOOLCHAIN=go1.26.0 "${lint_command[@]}" golangci-lint run)
-  (cd 'packages/python' && ./.venv/bin/python -m ruff check . && ./.venv/bin/python -m mypy src && ./.venv/bin/python -m pytest)
-  (cd 'packages/ruby' && "${ruby_command[@]}" bundle exec ruby -S rubocop && "${ruby_command[@]}" bundle exec ruby -S rspec)
-  (cd 'packages/ts' && npm run typecheck && npm run lint && npm test)
-  (cd 'packages/java' && "${java_command[@]}" ./gradlew test --no-daemon)
-  composer cs-check
-  composer phpstan -- --no-progress
-  composer test -- --colors=never
-  (cd 'packages/csharp' && "${dotnet_command[@]}" dotnet restore && "${dotnet_command[@]}" dotnet build --configuration Release --no-restore && "${dotnet_command[@]}" dotnet test --configuration Release --no-build --logger 'console;verbosity=normal')
+  for sdk in "$@"; do
+    echo "bin/check: $sdk"
+    case "$sdk" in
+      go)
+        (cd 'go' && files=$("${go_command[@]}" gofmt -l .) && if [ -n "$files" ]; then printf '%s\n' "$files" >&2; exit 1; fi)
+        (cd 'go' && "${go_command[@]}" go vet ./... && "${go_command[@]}" go test -race -count=1 ./... && GOTOOLCHAIN=go1.26.0 "${lint_command[@]}" golangci-lint run)
+        ;;
+      python) (cd 'packages/python' && ./.venv/bin/python -m ruff check . && ./.venv/bin/python -m mypy src && ./.venv/bin/python -m pytest) ;;
+      ruby) (cd 'packages/ruby' && "${ruby_command[@]}" bundle exec ruby -S rubocop && "${ruby_command[@]}" bundle exec ruby -S rspec) ;;
+      ts) (cd 'packages/ts' && npm run typecheck && npm run lint && npm test) ;;
+      java) (cd 'packages/java' && "${java_command[@]}" ./gradlew test --no-daemon) ;;
+      php)
+        composer cs-check
+        composer phpstan -- --no-progress
+        composer test -- --colors=never
+        ;;
+      csharp) (cd 'packages/csharp' && "${dotnet_command[@]}" dotnet restore && "${dotnet_command[@]}" dotnet build --configuration Release --no-restore && "${dotnet_command[@]}" dotnet test --configuration Release --no-build --logger 'console;verbosity=normal') ;;
+      *) echo "bin/check: no gate for SDK '$sdk'" >&2; exit 70 ;;
+    esac
+  done
+  echo 'bin/check: parity'
   packages/python/.venv/bin/python bin/check_parity.py
 )
 
 paths=()
 full=0
-forced=""
 literal=0
 for arg in "$@"; do
   if [ "$literal" = 1 ]; then paths+=("$arg"); continue; fi
@@ -49,8 +65,50 @@ for arg in "$@"; do
   esac
 done
 if [ "$full" = 1 ]; then paths=(); fi
-if [ "${#paths[@]}" -gt 0 ]; then echo "dz-gate-scope: full_forced (${paths[0]})"; fi
-# The full gate, one run at a time on this machine: parallel full suites exhaust its
+# The SDK that owns "$1", "shared" for one no single SDK owns, "docs" for one no gate reads.
+owner_of() {
+  local path=$1 sdk
+  case "$path" in
+    '' | *..*) echo shared; return ;;
+    /*) ;;
+    .) path=$called_from/ ;;
+    *) path=$called_from/${path#./} ;;
+  esac
+  path=${path#"$PWD/"}
+  case "$path" in
+    go | go/*) echo go; return ;;
+    composer.json) echo php; return ;;
+    docs/* | README.md | CLAUDE.md | AGENTS.md) echo docs; return ;;
+  esac
+  for sdk in python ruby ts java php csharp; do
+    case "$path" in "packages/$sdk" | "packages/$sdk"/*) echo "$sdk"; return ;; esac
+  done
+  echo shared
+}
+
+sdks=("${all_sdks[@]}")
+if [ "${#paths[@]}" -gt 0 ]; then
+  touched=" "
+  for path in "${paths[@]}"; do
+    owner=$(owner_of "$path")
+    if [ "$owner" = shared ]; then break; fi
+    touched="$touched$owner "
+  done
+  if [ "$owner" = shared ]; then
+    echo "dz-gate-scope: full_forced (${path:-an empty path})"
+  else
+    echo "dz-gate-scope: narrow"
+    sdks=()
+    for sdk in "${all_sdks[@]}"; do
+      case "$touched" in *" $sdk "*) sdks+=("$sdk") ;; esac
+    done
+  fi
+fi
+if [ "${#sdks[@]}" -le 1 ]; then
+  run_gate ${sdks[@]+"${sdks[@]}"}
+  exit 0
+fi
+# More than one SDK: one run at a time on this machine, because parallel suites exhaust its
 # memory. A second run waits here. The gate itself does not inherit the lock.
 lock="/tmp/tesote-sdk-check.lock"
 { : >>"$lock"; } 2>/dev/null || true
@@ -71,4 +129,4 @@ if command -v flock >/dev/null 2>&1 && [ -r "$lock" ]; then
     fi
   done
 fi
-full_gate
+run_gate "${sdks[@]}"

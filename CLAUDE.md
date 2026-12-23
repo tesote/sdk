@@ -23,8 +23,10 @@ Each SDK is independently implemented, tested, versioned, and released. Do not s
 | Purpose | Command | Scope |
 |---|---|---|
 | Set up local dependencies | `./bin/setup` | All SDKs and parity dependencies |
+| Check what you changed | `./bin/check <path>...` | The SDKs those paths belong to, and parity; a shared path (`spec/`, `bin/`, workflows) runs everything |
 | Aggregate check | `./bin/check` | All SDKs and parity |
-| Validate cross-language parity | `python3 bin/check_parity.py` | All SDK contract inputs |
+| Validate cross-language parity | `python3 bin/check_parity.py` | All SDK contract inputs; needs PyYAML |
+| Test the `bin/` scripts | `./bin/test-check.sh` | Needs PyYAML, no language toolchains |
 
 `./bin/check` runs the package checks with local toolchains, not the CI runtime matrices. CI workflows in `.github/workflows/` are the authoritative package gates and release definitions. Setup installs golangci-lint v2.15.0 with Go 1.26; the SDK remains compatible with Go 1.21. CI uses the floating latest linter version. With mise, setup installs Java 17 and .NET 8. Setup uses an existing PHP 8.1 or newer with Composer and required extensions, or installs the Debian packages using apt-get and noninteractive sudo. Composer runs at the repository root. Without mise, install Java and .NET separately.
 

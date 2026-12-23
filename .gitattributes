@@ -1,26 +1,19 @@
-# why: composer.json lives at repo root for Packagist, but the dist archive
-# only needs the PHP package + license/readme. Exclude every non-PHP
-# language folder, the non-PHP docs, CI internals, and dotfiles from the
-# tarball that ends up in user vendor/ directories.
+# why: composer.json lives at repo root for Packagist, so Composer downloads an
+# archive of the whole repository. Ship only the PHP package plus license/readme:
+# everything is excluded by default, so a new top-level path or SDK never lands in
+# user vendor/ directories. `bin/test-check.sh` pins the archive's contents.
 
-/.coderabbit.yaml       export-ignore
-/.gitattributes         export-ignore
-/.github                export-ignore
-/.gitignore             export-ignore
-/.idea                  export-ignore
-/CLAUDE.md              export-ignore
-/bin                    export-ignore
-/docs                   export-ignore
-/go                     export-ignore
-/packages/java          export-ignore
-/packages/python        export-ignore
-/packages/ruby          export-ignore
-/packages/ts            export-ignore
-/spec                   export-ignore
+/*                      export-ignore
+/composer.json          -export-ignore
+/LICENSE                -export-ignore
+/README.md              -export-ignore
+/packages               -export-ignore
+/packages/*             export-ignore
+/packages/php           -export-ignore
 
 # PHP package internals not needed in the runtime archive
-/packages/php/CHANGELOG.md       -export-ignore
-/packages/php/tests              export-ignore
-/packages/php/phpunit.xml.dist   export-ignore
-/packages/php/phpstan.neon       export-ignore
+/packages/php/CLAUDE.md              export-ignore
+/packages/php/tests                  export-ignore
+/packages/php/phpunit.xml.dist       export-ignore
+/packages/php/phpstan.neon           export-ignore
 /packages/php/.php-cs-fixer.dist.php export-ignore

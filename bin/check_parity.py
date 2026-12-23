@@ -35,6 +35,8 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC = REPO_ROOT / "spec" / "parity.yaml"
 PACKAGES = REPO_ROOT / "packages"
+# The Go module path fixes its directory at the repo root.
+OUTSIDE_PACKAGES = {"go": REPO_ROOT / "go"}
 
 
 @dataclass
@@ -42,12 +44,12 @@ class LanguageReport:
     name: str
     missing_methods: list[str] = field(default_factory=list)
     missing_errors: list[str] = field(default_factory=list)
-    package_present: bool = True
+    missing_dir: Path | None = None
 
     @property
     def ok(self) -> bool:
         return (
-            self.package_present
+            self.missing_dir is None
             and not self.missing_methods
             and not self.missing_errors
         )
@@ -96,10 +98,10 @@ def collect_source(lang_dir: Path, extensions: list[str]) -> str:
 def check_language(lang_cfg: dict, manifest: dict) -> LanguageReport:
     name = lang_cfg["dir"]
     report = LanguageReport(name=name)
-    lang_dir = PACKAGES / name
+    lang_dir = OUTSIDE_PACKAGES.get(name, PACKAGES / name)
 
     if not lang_dir.exists():
-        report.package_present = False
+        report.missing_dir = lang_dir
         return report
 
     source = collect_source(lang_dir, lang_cfg["extensions"])
@@ -126,7 +128,10 @@ def check_language(lang_cfg: dict, manifest: dict) -> LanguageReport:
         else:
             target = canonical
         # Go has both `*XxxError` types and `ErrXxx` sentinels — accept either.
+        # Go spells initialisms in capitals: ApiKeyRevokedError is APIKeyRevokedError.
         if name == "go":
+            canonical = canonical.replace("Api", "API")
+            target = canonical
             sentinel = "Err" + canonical[:-len("Error")] if canonical.endswith("Error") else "Err" + canonical
             if not (
                 re.search(rf"\b{re.escape(target)}\b", source)
@@ -158,10 +163,6 @@ def main() -> int:
     for lang_cfg in manifest["languages"]:
         report = check_language(lang_cfg, manifest)
         header = f"## {report.name}"
-        if not report.package_present:
-            print(f"{header}: SKIP (packages/{report.name}/ does not exist yet)")
-            print()
-            continue
         if report.ok:
             print(f"{header}: OK")
             print()
@@ -169,6 +170,8 @@ def main() -> int:
 
         any_failures = True
         print(f"{header}: FAIL")
+        if report.missing_dir is not None:
+            print(f"  no such directory: {report.missing_dir.relative_to(REPO_ROOT)}/")
         if report.missing_methods:
             print(f"  missing methods ({len(report.missing_methods)}):")
             for item in report.missing_methods:
