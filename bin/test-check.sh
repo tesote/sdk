@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Exercise the scripts in an isolated fake checkout without installing toolchains.
+# Exercise the scripts in an isolated fake checkout without installing toolchains, and
+# pin what the Composer archive ships.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -117,3 +118,38 @@ for failure in 'go vet' 'go test' 'golangci-lint run' 'python -m ruff' 'python -
     exit 1
   fi
 done
+
+# A path one SDK owns runs that SDK and parity only; anything shared or unknown runs all.
+ran() { sed -nE 's/^(go|python|ruby|ts|java|csharp):.*/\1/p; s/^repo:composer:.*/php/p; s/^repo:python:.*/parity/p' "$LOG" | sort -u | tr '\n' ' '; }
+expect() {
+  local scope=$1 sdks=$2
+  shift 2
+  : > "$LOG"
+  ./bin/check "$@" > "$HOME/out"
+  local got
+  got=$(sed -n 1p "$HOME/out")
+  [ "$got" = "dz-gate-scope: $scope" ] || { echo "bin/check $*: said '$got', expected '$scope'" >&2; exit 1; }
+  [ "$(ran)" = "$sdks" ] || { echo "bin/check $*: ran '$(ran)', expected '$sdks'" >&2; exit 1; }
+}
+every='csharp go java parity php python ruby ts '
+expect narrow 'parity ts ' packages/ts/src/client.ts
+expect narrow 'parity ts ' ./packages/ts
+expect narrow 'go parity ' "$PWD/go/client.go"
+expect narrow 'parity php ' composer.json
+expect narrow 'java parity ruby ' packages/ruby/lib/a.rb packages/java/build.gradle.kts packages/ruby/lib/b.rb
+expect narrow 'parity ' docs/architecture/errors.md
+expect 'full_forced (spec/parity.yaml)' "$every" packages/ts/src/client.ts spec/parity.yaml
+expect 'full_forced (bin/check)' "$every" bin/check
+expect 'full_forced (packages/rust/lib.rs)' "$every" packages/rust/lib.rs
+expect 'full_forced (packages/ts/../../spec/parity.yaml)' "$every" packages/ts/../../spec/parity.yaml
+if FAIL_MATCH='npm test' ./bin/check packages/ts/src/client.ts; then
+  echo 'narrow gate failure not propagated' >&2
+  exit 1
+fi
+
+archived=$(git -C "$root" archive --worktree-attributes HEAD | tar t)
+grep -qx 'packages/php/src/Transport.php' <<< "$archived" || { echo 'Composer archive lacks the PHP source' >&2; exit 1; }
+if stray=$(grep -vE '^(composer\.json|LICENSE|README\.md|packages/|packages/php/(src/.*|\.gitignore|CHANGELOG\.md|LICENSE|README\.md|VERSION)?)$' <<< "$archived"); then
+  printf 'Composer archive ships files it should not; see .gitattributes:\n%s\n' "$stray" >&2
+  exit 1
+fi

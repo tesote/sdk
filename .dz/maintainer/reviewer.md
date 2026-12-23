@@ -7,7 +7,7 @@
 
 ## Stack
 
-Go (go) + Python (packages/python) + Ruby + Bundler (packages/ruby) + Node + npm (packages/ts). The gate is `bin/check` (`(cd 'go' && go vet ./... && go test ./...) && (cd 'packages/python' && ./.venv/bin/python -m ruff check . && { ./.venv/bin/python -m pytest || test $? -eq 5; }) && (cd 'packages/ruby' && bundle exec rubocop && bundle exec rake test) && (cd 'packages/ts' && npm run typecheck && npm run lint && npm run test)`): a change that does not pass it is not proven, whatever its description says.
+Seven SDKs: Go (`go`), Python, Ruby, TypeScript, Java, PHP and C# (`packages/<lang>`). The gate is `bin/check`, or `bin/check <path>...` for the SDKs a change touches: a change that does not pass it is not proven, whatever its description says.
 
 ## Review conventions
 

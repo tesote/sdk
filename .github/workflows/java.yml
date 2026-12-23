@@ -20,9 +20,16 @@ env:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its running tests. A push to main can release,
+# so it gets a group of its own and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +40,7 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
+          cache: gradle
       - name: gradle test
         working-directory: packages/java
         run: ./gradlew test --no-daemon

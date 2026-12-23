@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 
 # CodeRabbit Configuration — Tesote SDK monorepo
-# Six client SDKs: TypeScript, Python, Ruby, Java, PHP, Go.
+# Seven client SDKs: TypeScript, Python, Ruby, Java, PHP, Go, C#.
 # Public API surface — back-compat is permanent. Bias the reviewer toward
 # breaking-change detection, security, and cross-language parity.
 
@@ -94,7 +94,7 @@ reviews:
 
     - path: "packages/php/**/*.php"
       instructions: |
-        - PHP 8.1 floor. Use readonly classes with typed properties for models.
+        - PHP 8.1 floor. Use typed readonly properties for models; readonly classes need PHP 8.2.
         - Runtime deps: ext-curl + ext-json only. Flag any new composer require.
         - PHPStan analysis is enforced — don't add `@phpstan-ignore` to silence errors; fix the underlying type.
         - No `?->` nullsafe hiding — make nil explicit per CLAUDE.md style.
@@ -116,8 +116,8 @@ reviews:
 
     - path: "spec/**/*"
       instructions: |
-        - Cross-language parity spec — any change here must land identical in all 6 packages or parity-check.yml fails.
-        - Flag PRs that touch spec/ but only modify one language under packages/.
+        - Cross-language parity spec — any change here must land identical in all 7 SDKs or parity-check.yml fails.
+        - Flag PRs that touch spec/ but only modify one language.
 
     - path: "**/CHANGELOG.md"
       instructions: |
@@ -127,11 +127,11 @@ reviews:
     - path: ".github/workflows/**/*.yml"
       instructions: |
         - Two jobs per language: `test` (matrix) and `release` (gated on push to main + version-source change).
-        - Workflow-level `paths:` filter scopes triggers — touching only packages/python/ must not run TS/Ruby/Java/PHP/Go workflows.
+        - Workflow-level `paths:` filter scopes triggers — touching only packages/python/ must not run the other languages' workflows.
         - Release job must remain idempotent — re-running on the same version is a no-op (tag-existence guard).
 
+  # Exclusions only: any inclusion pattern would leave unlisted paths (go/, composer.json) unreviewed.
   path_filters:
-    # Exclusions
     - "!**/node_modules/**"
     - "!**/vendor/**"
     - "!**/dist/**"
@@ -144,13 +144,6 @@ reviews:
     - "!**/composer.lock"
     - "!**/Gemfile.lock"
     - "!**/go.sum"
-    # Inclusions
-    - "packages/**"
-    - "spec/**"
-    - "docs/**"
-    - "bin/**"
-    - ".github/**"
-    - "**/*.md"
 
 chat:
   auto_reply: true
