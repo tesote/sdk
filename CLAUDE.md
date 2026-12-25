@@ -18,6 +18,10 @@ Use no language feature newer than its floor. Keep runtime dependencies at zero:
 
 Each SDK is independently implemented, tested, versioned, and released. Do not share implementation across languages. Patch releases are per language. Minor and major releases move all seven SDKs together and require parity validation.
 
+## Finding code: ulsp
+
+Ask the `ulsp` MCP server before a grep and read loop: `explore` for where something is and how it works, `relations` for who calls it. Before you change a symbol run `impact`, and fix the cause its callers share. Grep stays right for strings, comments and config.
+
 ## Commands
 
 | Purpose | Command | Scope |
