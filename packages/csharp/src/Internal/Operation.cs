@@ -17,7 +17,7 @@ namespace Tesote.Sdk.Internal;
 /// </summary>
 internal sealed class Operation
 {
-    private static readonly Dictionary<string, string[]> Parameters = new()
+    internal static readonly Dictionary<string, string[]> Parameters = new()
     {
         ["GET /status"] = [],
         ["GET /whoami"] = [],
@@ -84,7 +84,12 @@ internal sealed class Operation
             var close = path.IndexOf('}', open);
             path = path[..open] + Uri.EscapeDataString(id) + path[(close + 1)..];
         }
-        _options = new RequestOptions { Method = name[..space], Path = path };
+        _options = new RequestOptions
+        {
+            Method = name[..space],
+            Path = path,
+            RequiredKeys = Answers.Keys.GetValueOrDefault(name, []),
+        };
     }
 
     public Params Params { get; init; } = new();
@@ -95,23 +100,17 @@ internal sealed class Operation
 
     public bool RetrySafe { init => _options.RetrySafe = value; }
 
-    /// <summary>Sends and reads the whole answer, which must have the key <paramref name="expects"/>.</summary>
-    public async Task<T> ReadAsync<T>(Transport transport, string expects, CancellationToken ct)
-        => Convert<T>(await AnswerAsync(transport, expects, ct).ConfigureAwait(false));
+    /// <summary>Sends and reads the whole answer.</summary>
+    public async Task<T> ReadAsync<T>(Transport transport, CancellationToken ct)
+        => Convert<T>((await transport.RequestAsync(Prepare(), ct).ConfigureAwait(false))!);
 
     /// <summary>Sends and reads the object the answer has under <paramref name="key"/>.</summary>
     public async Task<T> ReadFromAsync<T>(Transport transport, string key, CancellationToken ct)
-        => Convert<T>((await AnswerAsync(transport, key, ct).ConfigureAwait(false))[key]!);
+        => Convert<T>((await transport.RequestAsync(Prepare(), ct).ConfigureAwait(false))![key]!);
 
     /// <summary>Sends and returns the body as it came.</summary>
     public Task<RawResponse> DownloadAsync(Transport transport, CancellationToken ct)
         => transport.RequestRawAsync(Prepare(), ct);
-
-    private async Task<JsonObject> AnswerAsync(Transport transport, string expects, CancellationToken ct)
-    {
-        var answer = await transport.RequestAsync(Prepare(), ct).ConfigureAwait(false) as JsonObject;
-        return answer?[expects] is null ? throw Invalid($"answered without \"{expects}\"", null) : answer;
-    }
 
     private RequestOptions Prepare()
     {
@@ -145,10 +144,9 @@ internal sealed class Operation
         }
         catch (JsonException ex)
         {
-            throw Invalid($"answered with a {typeof(T).Name} that cannot be read", ex);
+            throw new TransportException(
+                $"{_name} answered with a {typeof(T).Name} that cannot be read",
+                TransportException.InvalidResponse, 0, null, null, null, null, null, 0, ex);
         }
     }
-
-    private TransportException Invalid(string what, Exception? cause)
-        => new($"{_name} {what}", TransportException.InvalidResponse, 0, null, null, null, null, null, 0, cause);
 }

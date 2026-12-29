@@ -17,9 +17,9 @@ public sealed class StatusClient
 
     /// <summary>Public status check. Auth not required server-side, but the SDK sends the bearer anyway.</summary>
     public Task<StatusResponse> GetAsync(CancellationToken ct = default)
-        => new Operation("GET /status").ReadAsync<StatusResponse>(_transport, "status", ct);
+        => new Operation("GET /status").ReadAsync<StatusResponse>(_transport, ct);
 
     /// <summary>Identifies the bearer-token holder (workspace or user).</summary>
     public Task<WhoamiResponse> WhoamiAsync(CancellationToken ct = default)
-        => new Operation("GET /whoami").ReadAsync<WhoamiResponse>(_transport, "client", ct);
+        => new Operation("GET /whoami").ReadAsync<WhoamiResponse>(_transport, ct);
 }

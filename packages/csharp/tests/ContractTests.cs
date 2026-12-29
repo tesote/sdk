@@ -87,18 +87,28 @@ public sealed class ContractTests
     }
 
     [Theory]
-    [InlineData(null, 1)]
-    [InlineData("", 1)]
-    [InlineData(" ", 1)]
-    [InlineData("now", 1)]
-    [InlineData("c0", 2)]
-    public async Task SyncIsSentAgainOnlyWithItsOwnCursor(string? cursor, int sent)
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("now")]
+    public async Task SyncWithoutItsOwnCursorIsSentOnce(string? cursor)
     {
         _api.Answer("{}", 503).Answer(Sync);
         using var client = Client();
-        await Record.ExceptionAsync(() =>
+        await Assert.ThrowsAsync<ServiceUnavailableException>(() =>
             client.Transactions.SyncAsync("a1", new TransactionsClient.SyncRequest { Cursor = cursor }));
-        Assert.Equal(sent, _api.Sent.Count);
+        Assert.Single(_api.Sent);
+    }
+
+    [Fact]
+    public async Task SyncWithItsOwnCursorIsSentAgainAndReturnsTheDelta()
+    {
+        _api.Answer("{}", 503).Answer(Sync);
+        using var client = Client();
+        var delta = await client.Transactions.SyncAsync("a1", new TransactionsClient.SyncRequest { Cursor = "c0" });
+        Assert.Equal(2, _api.Sent.Count);
+        Assert.Equal("t1", Assert.Single(delta.Added).TransactionId);
+        Assert.Equal(("c0", false), (delta.CursorUsed, delta.HasMore));
     }
 
     [Fact]

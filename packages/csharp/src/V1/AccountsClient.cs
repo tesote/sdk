@@ -33,7 +33,7 @@ public sealed class AccountsClient
                 .Add("sort", sort),
             CacheTtl = TimeSpan.FromMinutes(1),
         };
-        return await operation.ReadAsync<AccountListResponse>(_transport, "accounts", ct).ConfigureAwait(false);
+        return await operation.ReadAsync<AccountListResponse>(_transport, ct).ConfigureAwait(false);
     }
 
     /// <summary>Fetch a single account by id.</summary>

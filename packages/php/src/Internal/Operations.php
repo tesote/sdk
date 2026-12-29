@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tesote\Sdk\Internal;
 
 use Tesote\Sdk\Errors\ConfigException;
-use Tesote\Sdk\Errors\TransportException;
 use Tesote\Sdk\Transport;
 
 /**
@@ -62,7 +61,7 @@ final class Operations
     private const DEFAULT_PER_PAGE = 50;
 
     /**
-     * Send the operation and return the parsed object, which must have the key $expects.
+     * Send the operation and return the parsed object, which has the keys of Answers::KEYS.
      *
      * @param list<string>         $ids    Values of the path placeholders, in order.
      * @param array<string, mixed> $params In the query of a GET, in the body of anything else.
@@ -73,26 +72,12 @@ final class Operations
     public static function call(
         Transport $transport,
         string $operation,
-        string $expects,
         array $ids = [],
         array $params = [],
         array $opts = [],
     ): array {
-        $answer = $transport->request(...self::prepare($operation, $ids, $params), opts: $opts);
-        if (isset($answer[$expects])) {
-            return $answer;
-        }
-        throw new TransportException(
-            sprintf('%s answered without "%s"', $operation, $expects),
-            TransportException::INVALID_RESPONSE,
-            0,
-            $transport->getLastRequestId(),
-            null,
-            null,
-            null,
-            null,
-            1,
-        );
+        $opts['requiredKeys'] = Answers::KEYS[$operation];
+        return $transport->request(...self::prepare($operation, $ids, $params), opts: $opts) ?? [];
     }
 
     /**

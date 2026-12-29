@@ -9,13 +9,13 @@ module TesoteSdk
       # GET /status (no auth required, but transport always sends it — server
       # ignores when not required).
       def status(opts: {})
-        body = Operations.call(@transport, 'GET /status', expects: 'status', opts: opts)
+        body = Operations.call(@transport, 'GET /status', opts: opts)
         Models::StatusResult.from_hash(body)
       end
 
       # GET /whoami
       def whoami(opts: {})
-        body = Operations.call(@transport, 'GET /whoami', expects: 'client', opts: opts)
+        body = Operations.call(@transport, 'GET /whoami', opts: opts)
         Models::Whoami.from_hash(body)
       end
     end

@@ -10,6 +10,7 @@ use Tesote\Sdk\Errors\TransportException;
 use Tesote\Sdk\Http\CurlErrorClassifier;
 use Tesote\Sdk\Http\CurlInterface;
 use Tesote\Sdk\Http\CurlResult;
+use Tesote\Sdk\Internal\Answers;
 use Tesote\Sdk\Internal\BackoffStrategy;
 use Tesote\Sdk\Internal\CacheKey;
 use Tesote\Sdk\Internal\JsonCodec;
@@ -34,7 +35,6 @@ final class Transport
     public const VERSION = '0.2.0';
     public const DEFAULT_BASE_URL = 'https://equipo.tesote.com/api';
 
-    private readonly string $apiKey;
     private readonly int $maxAttempts;
     private readonly ?CacheBackend $cache;
     private readonly CurlInterface $curl;
@@ -65,7 +65,6 @@ final class Transport
     public function __construct(array $config)
     {
         $cfg = new TransportConfig($config);
-        $this->apiKey = $cfg->apiKey;
         $this->maxAttempts = $cfg->maxAttempts;
         $this->cache = $cfg->cache;
         $this->curl = $cfg->curl;
@@ -95,9 +94,14 @@ final class Transport
      *     cacheTtl?: int|null,
      *     headers?: array<string, string>,
      *     retrySafe?: bool,
-     * } $opts retrySafe: the request may be sent again when its answer is lost. Default:
+     *     requiredKeys?: list<string>,
+     * } $opts headers: each replaces the SDK's own of the same name.
+     *     retrySafe: the request may be sent again when its answer is lost. Default:
      *     true for a read, false for a POST, PUT, PATCH or DELETE. The API does not read
      *     Idempotency-Key, so a key does not make a request safe.
+     *     requiredKeys: what a JSON answer must have, and not as null; one without is not
+     *     cached and throws a TransportException. "results.account_id" is the key
+     *     account_id of results, or of every entry when results is a list.
      *
      * @return array<mixed>|null
      */
@@ -111,43 +115,52 @@ final class Transport
         $method = strtoupper($method);
         $url = $this->builder->buildUrl($path, $query);
         $cacheTtl = (int) ($opts['cacheTtl'] ?? 0);
+        $requiredKeys = $opts['requiredKeys'] ?? [];
         $cached = $this->cache !== null && $cacheTtl > 0 && !RetryPolicy::isMutating($method);
+        $authorization = $this->builder->headers($opts['headers'] ?? [], null)['Authorization'];
 
         if ($cached) {
-            $hit = $this->cache->get(CacheKey::for($method, $url, $this->apiKey));
-            if ($hit !== null) {
+            $hit = $this->cache->get(CacheKey::for($method, $url, $authorization));
+            // why: an entry stored by a call that required fewer keys is no answer to this one.
+            if ($hit !== null && Answers::missingKey($hit['body'], $requiredKeys) === null) {
                 $this->rateLimit->record($hit['headers']);
                 return is_array($hit['body']) ? $hit['body'] : null;
             }
         }
 
         [$result, $summary, $attempts] = $this->send($method, $path, $query, $body, $opts);
+        if ($this->cache !== null && RetryPolicy::isMutating($method)) {
+            // why: the server has changed, whether or not this answer can be read.
+            $this->cache->delete(CacheKey::for('GET', $url, $authorization));
+        }
+        $unreadable = static fn (string $what, ?\Throwable $cause = null): TransportException => new TransportException(
+            "$method $path: $what",
+            TransportException::INVALID_RESPONSE,
+            $result->status,
+            $result->headers['x-request-id'] ?? null,
+            null,
+            null,
+            $result->body,
+            $summary,
+            $attempts,
+            $cause,
+        );
         try {
             $decoded = JsonCodec::decode($result->body);
         } catch (\JsonException $e) {
-            throw new TransportException(
-                sprintf('%s %s: the answer is not JSON', $method, $path),
-                TransportException::INVALID_RESPONSE,
-                $result->status,
-                $result->headers['x-request-id'] ?? null,
-                null,
-                null,
-                $result->body,
-                $summary,
-                $attempts,
-                $e,
-            );
+            throw $unreadable('the answer is not JSON', $e);
+        }
+        $missing = Answers::missingKey($decoded, $requiredKeys);
+        if ($missing !== null) {
+            throw $unreadable("the answer has no \"$missing\"");
         }
 
         if ($cached) {
-            $this->cache->set(CacheKey::for($method, $url, $this->apiKey), [
+            $this->cache->set(CacheKey::for($method, $url, $authorization), [
                 'body' => $decoded,
                 'headers' => $result->headers,
                 'status' => $result->status,
             ], $cacheTtl);
-        } elseif ($this->cache !== null && RetryPolicy::isMutating($method)) {
-            // why: any mutation on the resource path should bust the matching GET cache entry.
-            $this->cache->delete(CacheKey::for('GET', $url, $this->apiKey));
         }
         return $decoded;
     }
@@ -198,16 +211,11 @@ final class Transport
         $isMutation = RetryPolicy::isMutating($method);
         $retrySafe = $opts['retrySafe'] ?? !$isMutation;
 
-        $headers = $this->builder->defaultHeaders($opts['headers'] ?? []);
         $idempotencyKey = $opts['idempotencyKey'] ?? ($isMutation ? Uuid::v4() : null);
-        if ($idempotencyKey !== null) {
-            $headers['Idempotency-Key'] = $idempotencyKey;
-        }
-
         $options = $this->builder->buildCurlOptions(
             $method,
             $url,
-            $headers,
+            $this->builder->headers($opts['headers'] ?? [], $idempotencyKey),
             $body !== null ? JsonCodec::encode($body) : null,
         );
         $summary = $this->summarizer->summarise($method, $path, $query, $body);

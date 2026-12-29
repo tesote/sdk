@@ -73,6 +73,7 @@ export interface RequestOptions {
   path: string;
   query?: Record<string, string | number | boolean | null | undefined>;
   body?: unknown;
+  /** An `Authorization` here is not sent: the API key of the client is. */
   headers?: Record<string, string>;
   /**
    * Sent as `Idempotency-Key`, for tracing. The API does not deduplicate by it, so it does not
@@ -87,6 +88,12 @@ export interface RequestOptions {
   retrySafe?: boolean;
   /** `text` returns the body as it came. `auto` (default) parses a JSON one. */
   responseType?: 'auto' | 'text';
+  /**
+   * Keys a JSON answer must have, and not as null; an answer without one raises a TransportError
+   * and is not cached. `results.account_id` is the key `account_id` of `results`, or of every
+   * entry when `results` is a list.
+   */
+  requiredKeys?: readonly string[];
   cache?: CacheOptions | false;
   /** Override for read timeout on this single call. */
   readTimeout?: number;

@@ -22,7 +22,7 @@ import static java.util.Map.entry;
  * the API description in spec/, and nothing else is sent.
  */
 public final class Operation {
-    private static final Map<String, List<String>> PARAMETERS = Map.ofEntries(
+    public static final Map<String, List<String>> PARAMETERS = Map.ofEntries(
             entry("GET /status", List.of()),
             entry("GET /whoami", List.of()),
             entry("GET /v1/accounts", List.of("page", "per_page", "sort", "include")),
@@ -69,6 +69,7 @@ public final class Operation {
         int space = name.indexOf(' ');
         opts.method = name.substring(0, space);
         opts.path = name.substring(space + 1);
+        opts.requiredKeys = Answers.KEYS.getOrDefault(name, List.of());
         for (String id : ids) {
             if (id.isBlank()) throw new ConfigException(name + " needs an id that is not blank");
             int open = opts.path.indexOf('{');
@@ -85,27 +86,19 @@ public final class Operation {
     public Operation idempotencyKey(String key) { opts.idempotencyKey(key); return this; }
     public Operation retrySafe(boolean safe) { opts.retrySafe(safe); return this; }
 
-    /** Sends and reads the whole answer, which must have the key {@code expects}. */
-    public <T> T read(Transport transport, String expects, Class<T> type) {
-        return convert(answer(transport, expects), type);
+    /** Sends and reads the whole answer. */
+    public <T> T read(Transport transport, Class<T> type) {
+        return convert(transport.request(prepare()), type);
     }
 
     /** Sends and reads the object the answer has under {@code key}. */
     public <T> T readFrom(Transport transport, String key, Class<T> type) {
-        return convert(answer(transport, key).get(key), type);
+        return convert(transport.request(prepare()).get(key), type);
     }
 
     /** Sends and returns the body as it came. */
     public Transport.RawResponse download(Transport transport) {
         return transport.requestRaw(prepare());
-    }
-
-    private JsonNode answer(Transport transport, String expects) {
-        JsonNode answer = transport.request(prepare());
-        if (!answer.hasNonNull(expects)) {
-            throw invalid("answered without \"" + expects + "\"", null);
-        }
-        return answer;
     }
 
     private Transport.Options prepare() {
@@ -126,13 +119,9 @@ public final class Operation {
         try {
             return Json.MAPPER.treeToValue(node, type);
         } catch (JsonProcessingException e) {
-            throw invalid("answered with a " + type.getSimpleName() + " that cannot be read", e);
+            throw new TransportException(name + " answered with a " + type.getSimpleName() + " that cannot be read",
+                    TransportException.INVALID_RESPONSE, 0, null, null, null, null, null, 0, e);
         }
-    }
-
-    private TransportException invalid(String what, Throwable cause) {
-        return new TransportException(name + " " + what, TransportException.INVALID_RESPONSE,
-                0, null, null, null, null, null, 0, cause);
     }
 
     private static String encode(String segment) {

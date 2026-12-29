@@ -4,6 +4,9 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 python=$(command -v python3)
+"$python" -c 'import yaml' 2>/dev/null || python=$root/packages/python/.venv/bin/python
+# The Go binary itself: a version manager's shim does not work with another HOME.
+go=$(go env GOROOT 2>/dev/null)/bin/go && gocache=$(go env GOCACHE 2>/dev/null) || go=
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/repo/bin" "$tmp/repo/go" "$tmp/repo/packages/"{python,ruby,ts,java,csharp} "$tmp/tools" "$tmp/home"
@@ -186,17 +189,31 @@ if report=$("$python" "$tmp/no-go/bin/check_parity.py" 2>/dev/null); then
 fi
 grep -qx '## go: FAIL' <<< "$report" || { echo 'parity did not report the missing Go SDK' >&2; exit 1; }
 
-# A name that the API description does not have fails in every SDK, and so does one that an
-# SDK leaves out: the description is changed here, so all seven are wrong at once.
+# A ticket number never gets into spec/, wherever it is in a sentence; a sample reference does.
+mkdir -p "$tmp/vendor/bin" "$tmp/vendor/spec"
+cp "$root/bin/vendor_spec.py" "$tmp/vendor/bin/"
+echo "CODE = 'A_CODE'" > "$tmp/vendor/codes"
+vendor() {
+  echo "description: $1" > "$tmp/vendor/doc"
+  "$python" "$tmp/vendor/bin/vendor_spec.py" "$tmp/vendor/doc" "$tmp/vendor/doc" "$tmp/vendor/codes" >/dev/null 2>&1
+}
+for sentence in 'Tracks ABC-123.' 'Fixed (ABC-123)' 'ABC-123: a change' 'Seen as ABC-1F2'; do
+  if vendor "$sentence"; then echo "vendor_spec took: $sentence" >&2; exit 1; fi
+done
+vendor 'A bank reference, as REF-001' || { echo 'vendor_spec refused a sample reference' >&2; exit 1; }
+
+# Every difference between the SDKs and the description fails, in each of the seven: here the
+# description, the manifest or the sources are changed, one at a time.
 mkdir -p "$tmp/contract/bin"
 cp "$root/bin/check_parity.py" "$root/bin/contract.py" "$tmp/contract/bin/"
-ln -s "$root/packages" "$root/go" "$tmp/contract/"
-differs() {
+sources() {
+  rm -rf "$tmp/contract/packages" "$tmp/contract/go"
+  tar -C "$root" --exclude=node_modules --exclude=vendor --exclude=.venv --exclude=.gradle --exclude=build \
+    --exclude=dist --exclude=obj -c packages go | tar -C "$tmp/contract" -x
+}
+seven_times() {
   local change=$1 line report
   shift
-  rm -rf "$tmp/contract/spec"
-  cp -r "$root/spec" "$tmp/contract/"
-  sed -i "$change" "$tmp/contract/spec/v2.openapi.yaml" "$tmp/contract/spec/error_codes.txt"
   if report=$("$python" "$tmp/contract/bin/check_parity.py" 2>/dev/null); then
     echo "parity passed after: $change" >&2
     exit 1
@@ -208,13 +225,108 @@ differs() {
     }
   done
 }
-differs 's/name: tesote_account_id$/name: renamed/' \
+# differs <python> <line>...: changes v2 (the description), parity (the manifest) or codes.
+differs() {
+  local change=$1
+  shift
+  rm -rf "$tmp/contract/spec"
+  cp -r "$root/spec" "$tmp/contract/"
+  "$python" - "$tmp/contract/spec" "$change" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+spec = Path(sys.argv[1])
+files = {"v2": spec / "v2.openapi.yaml", "parity": spec / "parity.yaml"}
+names = {name: yaml.safe_load(file.read_text()) for name, file in files.items()}
+names["codes"] = (spec / "error_codes.txt").read_text().split()
+
+
+def body(path, verb="post"):
+    return names["v2"]["paths"][path][verb]["requestBody"]["content"]["application/json"]["schema"]["properties"]
+
+
+def answer(path, verb="post"):
+    for status, found in names["v2"]["paths"][path][verb]["responses"].items():
+        if str(status).startswith("2"):
+            schema = found["content"]["application/json"]["schema"]
+            while "$ref" in schema:
+                schema = names["v2"]["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]]
+            return schema["properties"]
+
+
+exec(sys.argv[2], {**names, "body": body, "answer": answer})
+for name, file in files.items():
+    file.write_text(yaml.safe_dump(names[name]))
+(spec / "error_codes.txt").write_text("\n".join(names["codes"]))
+PY
+  seven_times "$change" "$@"
+}
+# breaks <sed> <file in each SDK>... -- <line>: changes the sources, and puts them back.
+breaks() {
+  local change=$1 files=()
+  shift
+  while [ "$1" != -- ]; do files+=("$tmp/contract/$1"); shift; done
+  shift
+  sed -i -E "$change" "${files[@]}"
+  seven_times "$change" "$@"
+  sources
+}
+sync=/accounts/{accountId}/transactions/sync
+sources
+rm -rf "$tmp/contract/spec"
+cp -r "$root/spec" "$tmp/contract/"
+"$python" "$tmp/contract/bin/check_parity.py" >/dev/null || { echo 'parity fails without a change' >&2; exit 1; }
+
+# A parameter with another name, one that is read elsewhere, one that only the manifest has.
+differs 'next(p for p in v2["paths"]["/transactions/search"]["get"]["parameters"] if p.get("name") == "tesote_account_id")["name"] = "renamed"' \
   'GET /v2/transactions/search: the API has no parameter tesote_account_id' \
   'GET /v2/transactions/search: the parameter renamed cannot be sent'
-differs 's/^\( *\)cursor_used:$/\1renamed:/' \
-  '[A-Za-z]+\.cursor_used: POST /v2/accounts/\{account_id\}/transactions/sync has no such field' \
-  '[A-Za-z]+: the field renamed of POST /v2/accounts/\{account_id\}/transactions/sync is dropped'
-differs 's|^  /transactions/bulk:$|  /transactions/renamed:|' \
+differs 'body("/transactions/sync").pop("cursor"); v2["paths"]["/transactions/sync"]["post"]["parameters"] = [{"name": "cursor", "in": "query"}]' \
+  'POST /v2/transactions/sync: the API reads cursor from the query'
+differs 'parity["contract"]["undocumented"]["GET /v2/accounts"].append("other")' \
+  'GET /v2/accounts: the parameter other cannot be sent'
+# A field that one route of two has lost, and one that an answer must have.
+for route in "$sync" /transactions/sync; do
+  differs "answer('$route')['renamed'] = answer('$route').pop('cursor_used')" \
+    "[A-Za-z]+\\.cursor_used: POST /v2${route/accountId/account_id} has no such field" \
+    "[A-Za-z]+: the field renamed of POST /v2${route/accountId/account_id} is dropped"
+done
+differs 'answer("/transactions/search", "get").pop("pagination")' \
+  'GET /v2/transactions/search: the answer has no pagination'
+# An operation with another path; an error code with another name, another class, no entry.
+differs 'v2["paths"]["/transactions/renamed"] = v2["paths"].pop("/transactions/bulk")' \
   'POST /v2/transactions/bulk: the API has no such operation' \
-  'POST /v2/transactions/renamed: not in .*'
-differs 's/^QUERY_TIMEOUT$/RENAMED/' 'RENAMED: no error for this code'
+  'POST /v2/transactions/renamed: not in .*/[Oo_a-z]+\.[a-z]+'
+differs 'codes[codes.index("QUERY_TIMEOUT")] = "RENAMED"' 'RENAMED: no error for this code'
+differs 'next(e for e in parity["errors"] if e["code"] == "QUERY_TIMEOUT")["class"] = "ServiceUnavailableError"' \
+  'QUERY_TIMEOUT: raises QueryTimeout[A-Za-z]+, not ServiceUnavailableError'
+
+rm -rf "$tmp/contract/spec"
+cp -r "$root/spec" "$tmp/contract/"
+java=packages/java/src/main/java/com/tesote/sdk
+errors=(packages/ts/src/errors.ts packages/python/src/tesote_sdk/errors.py packages/ruby/lib/tesote_sdk/errors.rb
+  "$java/errors/ErrorDispatcher.java" packages/php/src/Errors/ApiException.php go/errors_map.go
+  packages/csharp/src/Errors/ErrorDispatcher.cs)
+# The entry of the code is gone; the retry rule still names it.
+breaks 's/QUERY_TIMEOUT/OTHER/' "${errors[@]}" -- 'QUERY_TIMEOUT: no error for this code'
+resources=(packages/ts/src/v2/accounts.ts packages/python/src/tesote_sdk/v2/accounts.py
+  packages/ruby/lib/tesote_sdk/v2/accounts.rb "$java/v2/AccountsClient.java" packages/php/src/V2/Accounts.php
+  go/v2/accounts.go packages/csharp/src/V2/AccountsClient.cs)
+# A path written outside the table, and a request that goes around it.
+breaks '$a x("/status")' "${resources[@]}" -- '/status: called, and not in .*'
+breaks '$a transport.request(client.Do(x))' "${resources[@]}" -- '.*ccounts.*: a request that does not go through .*'
+# The table still has the name, and nothing sends it any more: the options test of the SDK fails.
+if [ -n "$go" ]; then
+  export GOCACHE=$gocache
+  (cd "$tmp/contract/go" && "$go" test -count=1 -run EveryOption ./v2 >/dev/null) ||
+    { echo 'the options test fails without a change' >&2; exit 1; }
+  sed -i '/p.Text("external_service_id"/d' "$tmp/contract/go/v2/transactions.go"
+  if (cd "$tmp/contract/go" && "$go" test -count=1 -run EveryOption ./v2 >/dev/null); then
+    echo 'the options test passed without external_service_id' >&2
+    exit 1
+  fi
+else
+  echo 'no Go here: the options test was not tried on a lost parameter' >&2
+fi

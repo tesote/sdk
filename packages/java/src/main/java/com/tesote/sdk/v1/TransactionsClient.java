@@ -34,7 +34,7 @@ public final class TransactionsClient {
         Objects.requireNonNull(params, "params");
         return Operation.of("GET /v1/accounts/{account_id}/transactions", accountId)
                 .with(params.toParams())
-                .read(transport, "transactions", TransactionsPage.class);
+                .read(transport, TransactionsPage.class);
     }
 
     public Transaction get(String id) {

@@ -31,7 +31,9 @@ import {
   DEFAULT_RETRY_POLICY,
   MUTATING_METHODS,
   mayRetryStatus,
+  missingKey,
   readRateLimit,
+  retryDelay,
   safeJsonParse,
   sleep,
   uuidv4,
@@ -75,7 +77,6 @@ export class Transport {
   private readonly fetchImpl: typeof fetch;
   private readonly log: LogHook | undefined;
   private readonly redactedAuth: string;
-  private readonly cacheScope: string;
 
   constructor(opts: TransportOptions) {
     if (typeof opts.apiKey !== 'string' || opts.apiKey.length === 0) {
@@ -99,9 +100,6 @@ export class Transport {
     this.fetchImpl = fetchFn.bind(globalThis);
     this.log = opts.log;
     this.redactedAuth = redactBearer(this.apiKey);
-    // why: a cache backend can be shared by clients of different keys; the digest keeps their
-    // answers apart without storing a key.
-    this.cacheScope = createHash('sha256').update(this.apiKey).digest('hex');
   }
 
   public async request<T = unknown>(opts: RequestOptions): Promise<ResponseEnvelope<T>> {
@@ -118,14 +116,17 @@ export class Transport {
       cacheOpts.enabled !== false &&
       typeof cacheOpts.ttl === 'number' &&
       cacheOpts.ttl > 0;
-    const cacheKey = cacheEnabled ? this.cacheKey(method, path, qs) : null;
+    const headers = this.buildHeaders(opts, isMutation);
+    const cacheKey = cacheEnabled ? this.cacheKey(method, path, qs, headers) : null;
+    const requiredKeys = opts.requiredKeys ?? [];
 
     if (cacheKey !== null) {
       const hit = await this.cacheBackend.get(cacheKey);
-      if (hit !== null) return this.responseFromCache<T>(hit);
+      const answer = hit === null ? null : this.responseFromCache<T>(hit);
+      // why: an entry stored by a call that required fewer keys is no answer to this one.
+      if (answer !== null && missingKey(answer.data, requiredKeys) === undefined) return answer;
     }
 
-    const headers = this.buildHeaders(opts, isMutation);
     const bodyString =
       opts.body === undefined || opts.body === null ? undefined : JSON.stringify(opts.body);
     const summary = this.buildSummary(method, path, opts);
@@ -142,6 +143,7 @@ export class Transport {
       isMutation,
       retrySafe: opts.retrySafe ?? !isMutation,
       responseType: opts.responseType ?? 'auto',
+      requiredKeys,
       readTimeout: opts.readTimeout ?? this.readTimeout,
       connectTimeout: opts.connectTimeout ?? this.connectTimeout,
     });
@@ -160,28 +162,41 @@ export class Transport {
     return headers;
   }
 
-  /** Raises when a body that says it is JSON is not: half an answer is not an empty one. */
+  /**
+   * Raises when a body that says it is JSON is not, or lacks a required key: half an answer is
+   * not an empty one.
+   */
   private decodeBody(
     text: string,
     contentType: string | null,
     responseType: 'auto' | 'text',
+    requiredKeys: readonly string[],
     failed: { httpStatus: number; requestId: string | null; summary: RequestSummary | null },
   ): unknown {
     if (responseType === 'text') return text;
-    if (text.length === 0) return null;
-    if (contentType?.includes('application/json') !== true) return text;
-    try {
-      return JSON.parse(text) as unknown;
-    } catch (cause) {
-      throw new TransportError({
+    const invalid = (what: string, cause?: unknown) =>
+      new TransportError({
         errorCode: 'INVALID_RESPONSE',
-        message: `the API answered ${failed.httpStatus} with a body that is not valid JSON`,
+        message: `the API answered ${failed.httpStatus} ${what}`,
         httpStatus: failed.httpStatus,
         requestId: failed.requestId,
         requestSummary: failed.summary,
         cause,
       });
+    let data: unknown = text.length === 0 ? null : text;
+    if (data !== null && contentType?.includes('application/json') === true) {
+      try {
+        data = JSON.parse(text) as unknown;
+      } catch (cause) {
+        throw invalid('with a body that is not valid JSON', cause);
+      }
     }
+    const missing = missingKey(data, requiredKeys);
+    if (missing !== undefined) {
+      const { method, path } = failed.summary ?? {};
+      throw invalid(`to ${method} ${path} without "${missing}"`);
+    }
+    return data;
   }
 
   private buildSummary(method: string, path: string, opts: RequestOptions): RequestSummary {
@@ -200,7 +215,7 @@ export class Transport {
     body: string;
     contentType: string | null;
   }): ResponseEnvelope<T> {
-    const data = this.decodeBody(hit.body, hit.contentType, 'auto', {
+    const data = this.decodeBody(hit.body, hit.contentType, 'auto', [], {
       httpStatus: 200,
       requestId: null,
       summary: null,
@@ -228,6 +243,7 @@ export class Transport {
     isMutation: boolean;
     retrySafe: boolean;
     responseType: 'auto' | 'text';
+    requiredKeys: readonly string[];
     readTimeout: number;
     connectTimeout: number;
   }): Promise<ResponseEnvelope<T>> {
@@ -282,13 +298,15 @@ export class Transport {
         });
 
         if (res.status >= 200 && res.status < 300) {
+          // why: the server has changed, whether or not this answer can be read.
+          if (args.isMutation) await this.cacheBackend.clear();
           const contentType = res.headers.get('content-type');
-          const data = this.decodeBody(text, contentType, args.responseType, {
+          const data = this.decodeBody(text, contentType, args.responseType, args.requiredKeys, {
             httpStatus: res.status,
             requestId,
             summary: args.summary,
           }) as T;
-          await this.afterSuccess(args, text, contentType);
+          await this.store(args, text, contentType);
           return { status: res.status, headers: res.headers, data, requestId, rateLimit };
         }
 
@@ -306,13 +324,6 @@ export class Transport {
           attempt < policy.maxAttempts && mayRetryStatus(apiErr, policy, args.retrySafe);
         if (!shouldRetry) throw apiErr;
 
-        // why: respect Retry-After when the server tells us to wait.
-        const ra = apiErr.retryAfter;
-        const delay =
-          ra !== null && ra >= 0
-            ? Math.min(policy.maxDelay, ra * 1000)
-            : backoffDelay(attempt, policy);
-
         this.log?.({
           phase: 'retry',
           method: args.method,
@@ -325,7 +336,7 @@ export class Transport {
         });
 
         lastErr = apiErr;
-        await sleep(delay);
+        await sleep(retryDelay(apiErr, attempt, policy));
       } catch (err) {
         clearTimeout(timer);
         const handled = await this.handleAttemptError({
@@ -350,14 +361,8 @@ export class Transport {
     throw lastErr ?? new NetworkError({ errorCode: 'NETWORK_ERROR', message: 'retries exhausted' });
   }
 
-  private async afterSuccess(
-    args: {
-      method: string;
-      path: string;
-      cacheKey: string | null;
-      cacheOpts: CacheOptions | false;
-      isMutation: boolean;
-    },
+  private async store(
+    args: { cacheKey: string | null; cacheOpts: CacheOptions | false },
     text: string,
     contentType: string | null,
   ): Promise<void> {
@@ -373,7 +378,6 @@ export class Transport {
         contentType,
       });
     }
-    if (args.isMutation) await this.cacheBackend.clear();
   }
 
   private async handleAttemptError(args: {
@@ -455,7 +459,12 @@ export class Transport {
     return { retry: false, error: finalErr };
   }
 
-  private cacheKey(method: string, path: string, qs: string): string {
-    return `${method} ${this.baseUrl}${path}${qs} :: ${this.cacheScope}`;
+  private cacheKey(method: string, path: string, qs: string, headers: Headers): string {
+    // why: a cache backend can be shared by clients of different keys; the digest keeps their
+    // answers apart without storing a key.
+    const scope = createHash('sha256')
+      .update(headers.get('Authorization') ?? '')
+      .digest('hex');
+    return `${method} ${this.baseUrl}${path}${qs} :: ${scope}`;
   }
 }

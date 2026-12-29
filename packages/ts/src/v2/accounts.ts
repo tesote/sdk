@@ -10,7 +10,6 @@ export class V2AccountsClient {
   async list(params: AccountListParams = {}): Promise<AccountListResponse> {
     const res = await call<AccountListResponse>(this.transport, 'GET /v2/accounts', {
       params,
-      expects: 'accounts',
       cacheTtl: 60,
     });
     return res.data;
@@ -33,7 +32,6 @@ export class V2AccountsClient {
   async get(id: string): Promise<Account> {
     const res = await call<{ account: Account }>(this.transport, 'GET /v2/accounts/{accountId}', {
       ids: [id],
-      expects: 'account',
       cacheTtl: 300,
     });
     return res.data.account;
@@ -47,7 +45,7 @@ export class V2AccountsClient {
     const res = await call<SyncStartResponse>(
       this.transport,
       'POST /v2/accounts/{accountId}/sync',
-      { ids: [id], expects: 'sync_session_id', ...opts },
+      { ids: [id], ...opts },
     );
     return res.data;
   }

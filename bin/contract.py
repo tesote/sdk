@@ -1,9 +1,10 @@
 """Compares what each SDK sends and reads with the API description in spec/.
 
-Every SDK keeps its operations, with the parameter names it may send, in one table, and its
-response fields in model files. Both are found by a text search, so a table or a model that is
-written another way is reported as missing, never as fine. bin/check_parity.py runs it; the
-exceptions, with their reasons, are under `contract` in spec/parity.yaml.
+Every SDK keeps its operations, with the parameter names it may send, in one table, the keys
+each answer must have in a second one, its response fields in model files and its error classes
+in one dispatcher. All are found by a text search, so one that is written another way is
+reported as missing, never as fine. bin/check_parity.py runs it; the exceptions, with their
+reasons, are under `contract` in spec/parity.yaml.
 """
 
 from __future__ import annotations
@@ -20,17 +21,20 @@ import yaml
 VERBS = ("get", "post", "put", "patch", "delete")
 OPERATION = re.compile(r"(?:GET|POST|PUT|PATCH|DELETE) /\S*")
 QUOTED = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'|%w\[([^\]]*)\]")
-# A string that starts with an operation or with a path of the API.
-CALLED = re.compile(r"[\"'`]((?:GET|POST|PUT|PATCH|DELETE) /[^\"'`\s]*|/v[1-9]/[^\"'`\s]*)")
+# A request that does not go through the table of operations.
+DIRECT = re.compile(r"(?i)(?<![a-z])transport(?:\.|->)request\w*(?:<[^()]*>)?\(|\bclient\.Do\(")
 SLASHES = r"/\*.*?\*/|(?<!:)//[^\n]*"
 
 
 @dataclass(frozen=True)
 class Source:
-    """Where an SDK keeps its table of operations and its models, and how it writes them."""
+    """Where an SDK keeps its tables, models and errors, and how it writes them."""
 
     code: str
     table: str
+    answers: str
+    errors: str
+    error: str  # an entry of the dispatcher: the code, the class
     models: str
     model: str  # the start of a model; its name is the first group
     field: str  # a name the model reads; the first group
@@ -42,6 +46,9 @@ SOURCES = {
     "ts": Source(
         code="packages/ts/src/**/*.ts",
         table="packages/ts/src/operations.ts",
+        answers="packages/ts/src/answers.ts",
+        errors="packages/ts/src/errors.ts",
+        error=r"(?m)^  ([A-Z_]+): (\w+),",
         models="packages/ts/src/models/*.ts",
         model=r"export interface (\w+)",
         field=r"(?m)^  (\w+)\??:",
@@ -49,6 +56,9 @@ SOURCES = {
     "python": Source(
         code="packages/python/src/**/*.py",
         table="packages/python/src/tesote_sdk/_operations.py",
+        answers="packages/python/src/tesote_sdk/_answers.py",
+        errors="packages/python/src/tesote_sdk/errors.py",
+        error=r'"([A-Z_]+)": (\w+),',
         models="packages/python/src/tesote_sdk/models.py",
         model=r"(?m)^class (\w+)",
         field=r'data\.get\("(\w+)"\)',
@@ -57,6 +67,9 @@ SOURCES = {
     "ruby": Source(
         code="packages/ruby/lib/**/*.rb",
         table="packages/ruby/lib/tesote_sdk/operations.rb",
+        answers="packages/ruby/lib/tesote_sdk/answers.rb",
+        errors="packages/ruby/lib/tesote_sdk/errors.rb",
+        error=r"register\('([A-Z_]+)', (\w+)\)",
         models="packages/ruby/lib/tesote_sdk/models.rb",
         model=r"(\w+) = Struct\.new",
         field=r"(?:[(\s]:|hash\[')(\w+)(?=[,'\n])",
@@ -65,6 +78,9 @@ SOURCES = {
     "java": Source(
         code="packages/java/src/main/**/*.java",
         table="packages/java/src/main/java/com/tesote/sdk/internal/Operation.java",
+        answers="packages/java/src/main/java/com/tesote/sdk/internal/Answers.java",
+        errors="packages/java/src/main/java/com/tesote/sdk/errors/ErrorDispatcher.java",
+        error=r'case "([A-Z_]+)" -> new (\w+)\(',
         models="packages/java/src/main/java/com/tesote/sdk/models/*.java",
         model=r"\brecord (\w+)",
         field=r'@JsonProperty\("(\w+)"\)',
@@ -72,6 +88,9 @@ SOURCES = {
     "php": Source(
         code="packages/php/src/**/*.php",
         table="packages/php/src/Internal/Operations.php",
+        answers="packages/php/src/Internal/Answers.php",
+        errors="packages/php/src/Errors/ApiException.php",
+        error=r"'([A-Z_]+)' => (\w+)::class",
         models="packages/php/src/Models/*.php",
         model=r"final class (\w+)",
         field=r"\$data\['(\w+)'\]",
@@ -80,6 +99,9 @@ SOURCES = {
     "go": Source(
         code="go/**/*.go",
         table="go/internal/api/operations.go",
+        answers="go/internal/api/answers.go",
+        errors="go/errors_map.go",
+        error=r'case "([A-Z_]+)":\s+return &(\w+)\{',
         models="go/models.go",
         model=r"type (\w+) struct",
         field=r'json:"(\w+)',
@@ -87,6 +109,9 @@ SOURCES = {
     "csharp": Source(
         code="packages/csharp/src/**/*.cs",
         table="packages/csharp/src/Internal/Operation.cs",
+        answers="packages/csharp/src/Internal/Answers.cs",
+        errors="packages/csharp/src/Errors/ErrorDispatcher.cs",
+        error=r'"([A-Z_]+)" => new (\w+)\(',
         models="packages/csharp/src/Models/*.cs",
         model=r"\brecord (\w+)",
         field=r'JsonPropertyName\("(\w+)"\)',
@@ -103,7 +128,8 @@ class Description:
     """The operations of the API, from spec/v1.openapi.yaml and spec/v2.openapi.yaml."""
 
     def __init__(self, spec: Path) -> None:
-        self.parameters: dict[str, set[str]] = {}
+        self.query: dict[str, set[str]] = {}
+        self.body: dict[str, set[str]] = {}
         self.answers: dict[str, tuple[Any, Any]] = {}
         for file in sorted(spec.glob("*.openapi.yaml")):
             doc = yaml.safe_load(file.read_text(encoding="utf-8"))
@@ -118,13 +144,16 @@ class Description:
         prefix = urlsplit(servers[0]["url"]).path.removeprefix("/api").rstrip("/")
         name = plain(f"{verb.upper()} {prefix}{path}")
         given = [resolve(doc, p) for p in [*item.get("parameters", []), *operation.get("parameters", [])]]
-        names = {p["name"] for p in given if p["in"] == "query"}
-        body = resolve(doc, operation.get("requestBody", {}))
-        names |= set(fields(doc, json_schema(body)))
-        self.parameters[name] = names
+        self.query[name] = {p["name"] for p in given if p["in"] == "query"}
+        self.body[name] = set(fields(doc, json_schema(resolve(doc, operation.get("requestBody", {})))))
         for status, answer in operation["responses"].items():
             if str(status).startswith("2"):
                 self.answers[name] = (doc, json_schema(resolve(doc, answer)))
+
+    def called(self) -> re.Pattern[str]:
+        """Finds a string that is an operation, or a path of the API with or without its verb."""
+        roots = "|".join(sorted({re.escape(name.split("/")[1]) for name in self.query}))
+        return re.compile(rf"[\"'`]((?:(?:GET|POST|PUT|PATCH|DELETE) )?/(?:{roots})(?:[/?][^\"'`\s]*)?)(?=[\"'`\s])")
 
     def fields_at(self, place: str) -> set[str]:
         """The names of the object at "GET /path key key"; none when there is no such object."""
@@ -160,18 +189,28 @@ def fields(doc: Any, schema: Any) -> dict[str, Any]:
 
 
 class Sdk:
-    """The operations and the models of one SDK, read from its source."""
+    """The tables, the models and the errors of one SDK, read from its source."""
 
     def __init__(self, root: Path, lang: str) -> None:
         self.root = root
         self.lang = lang
         self.source = SOURCES[lang]
-        table = root / self.source.table
-        self.operations = dict(self._table(self._read(table))) if table.exists() else {}
+        self.operations = self._entries(self.source.table)
+        self.answers = self._entries(self.source.answers)
         self.models = dict(self._models())
-        self.other_code = "\n".join(
-            self._read(p) for p in sorted(root.glob(self.source.code)) if p != table and not p.name.endswith("_test.go")
-        )
+        errors = root / self.source.errors
+        self.errors = dict(re.findall(self.source.error, self._read(errors))) if errors.exists() else {}
+        tables = {root / self.source.table, root / self.source.answers}
+        self.other_code = {
+            str(p.relative_to(root)): self._read(p)
+            for p in sorted(root.glob(self.source.code))
+            if p not in tables and not p.name.endswith("_test.go")
+        }
+
+    def _entries(self, table: str) -> dict[str, set[str]]:
+        path = self.root / table
+        found = self._table(self._read(path)) if path.exists() else ()
+        return {plain(name): names for name, names in found}
 
     def _read(self, path: Path) -> str:
         return re.sub(self.source.comment, "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
@@ -206,7 +245,7 @@ class Sdk:
 
 
 class Contract:
-    def __init__(self, root: Path, exceptions: dict[str, Any]) -> None:
+    def __init__(self, root: Path, errors: list[dict[str, Any]], exceptions: dict[str, Any]) -> None:
         self.root = root
         self.api = Description(root / "spec")
         self.codes = {
@@ -215,55 +254,82 @@ class Contract:
         self.exceptions = exceptions
         self.not_covered = {plain(name) for name in exceptions["not_covered"]}
         self.undocumented = {plain(op): set(names) for op, names in exceptions["undocumented"].items()}
+        self.error_classes = {code: [camel(code)] for code in self.codes}
+        self.error_classes |= {error["code"]: [error["class"]] for error in errors}
+        for code, names in exceptions["other_error_classes"].items():
+            self.error_classes[code] = [*self.error_classes[code], *names]
 
     def stale_exceptions(self) -> list[str]:
         """Exceptions that the description no longer needs, or that name nothing."""
-        known = set(self.api.parameters) | self.codes
+        known = set(self.api.query) | self.codes
         problems = [f"not_covered: the API has no {name}" for name in sorted(self.not_covered - known)]
         for operation, names in self.undocumented.items():
-            documented = names & self.api.parameters.get(operation, names)
+            documented = names & (self.api.query.get(operation, names) | self.api.body.get(operation, names))
             problems += [f"undocumented: {operation} {name} is in the description" for name in sorted(documented)]
         for model in self.exceptions["models"]:
             problems += [f"models: the API has no {place}" for place in model["from"] if not self.api.fields_at(place)]
-            has = self._documented(model)
+            has = set().union(*(self.api.fields_at(place) for place in model["from"]))
             for name in model.get("own", {}):
                 if name.split(":")[-1] in has:
                     problems.append(f"own: {model['from'][0]} {name} is in the description")
             for name in model.get("unread", {}):
                 if name.split(":")[-1] not in has:
                     problems.append(f"unread: {model['from'][0]} {name} is not in the description")
+            for place, names in model.get("absent", {}).items():
+                here = self.api.fields_at(place) if place in model["from"] else set(names)
+                problems += [f"absent: {place} {name} is in the description" for name in sorted(here & set(names))]
         return problems
 
     def problems(self, lang: str) -> list[str]:
         sdk = Sdk(self.root, lang)
-        return [*self._operations(sdk), *self._codes(sdk), *self._models(sdk)]
+        return [*self._operations(sdk), *self._calls(sdk), *self._answers(sdk), *self._codes(sdk), *self._models(sdk)]
 
     def _operations(self, sdk: Sdk) -> Iterator[str]:
-        table = {plain(name): names for name, names in sdk.operations.items()}
-        for operation in sorted(set(self.api.parameters) - set(table) - self.not_covered):
+        for operation in sorted(set(self.api.query) - set(sdk.operations) - self.not_covered):
             yield f"{operation}: not in {sdk.source.table}"
-        for operation, sent in sorted(table.items()):
-            if operation not in self.api.parameters:
+        for operation, sent in sorted(sdk.operations.items()):
+            if operation not in self.api.query:
                 yield f"{operation}: the API has no such operation"
                 continue
-            documented = self.api.parameters[operation]
-            for name in sorted(sent - documented - self.undocumented.get(operation, set())):
+            # The SDKs send the parameters of a GET in the query, those of anything else in the body.
+            query, body = self.api.query[operation], self.api.body[operation]
+            read, other, elsewhere = (query, body, "body") if operation.startswith("GET ") else (body, query, "query")
+            read = read | self.undocumented.get(operation, set())
+            for name in sorted(sent & other - read):
+                yield f"{operation}: the API reads {name} from the {elsewhere}"
+            for name in sorted(sent - other - read):
                 yield f"{operation}: the API has no parameter {name}"
-            for name in sorted(documented - sent):
+            for name in sorted((read | other) - sent):
                 yield f"{operation}: the parameter {name} cannot be sent"
-        called = {plain(name) for name in CALLED.findall(sdk.other_code)}
-        for name in sorted(called - set(table)):
+
+    def _calls(self, sdk: Sdk) -> Iterator[str]:
+        pattern = self.api.called()
+        called = {plain(name) for code in sdk.other_code.values() for name in pattern.findall(code)}
+        for name in sorted(called - set(sdk.operations)):
             yield f"{name}: called, and not in {sdk.source.table}"
-        for name in sorted(set(table) - called):
+        for name in sorted(set(sdk.operations) - called):
             yield f"{name}: in {sdk.source.table}, and never called"
+        for file, code in sdk.other_code.items():
+            if DIRECT.search(code):
+                yield f"{file}: a request that does not go through {sdk.source.table}"
+
+    def _answers(self, sdk: Sdk) -> Iterator[str]:
+        """Without a key it must have, an answer is an error; so each one has to be named, and to exist."""
+        files = {plain(name) for name in self.exceptions["files"]}
+        for operation in sorted((set(sdk.operations) & set(self.api.query)) - files - set(sdk.answers)):
+            yield f"{operation}: not in {sdk.source.answers}"
+        for operation, keys in sorted(sdk.answers.items()):
+            for key in sorted(keys):
+                *way, last = key.split(".")
+                if last not in self.api.fields_at(" ".join([operation, *way])):
+                    yield f"{operation}: the answer has no {key}"
 
     def _codes(self, sdk: Sdk) -> Iterator[str]:
         for code in sorted(self.codes - self.not_covered):
-            if not re.search(rf"\b{code}\b", sdk.other_code):
+            if code not in sdk.errors:
                 yield f"{code}: no error for this code"
-
-    def _documented(self, model: Any) -> set[str]:
-        return set().union(*(self.api.fields_at(place) for place in model["from"]))
+            elif stem(sdk.errors[code]) not in map(stem, self.error_classes[code]):
+                yield f"{code}: raises {sdk.errors[code]}, not {self.error_classes[code][0]}"
 
     def _models(self, sdk: Sdk) -> Iterator[str]:
         def here(names: Any) -> set[str]:
@@ -273,20 +339,30 @@ class Contract:
         specific = {n.split(":")[1] for m in self.exceptions["models"] for n in m["classes"] if n.startswith(f"{sdk.lang}:")}
         seen = set(self.exceptions["removed_models"])
         for model in self.exceptions["models"]:
-            place = model["from"][0]
             own = {n.split(":")[1] for n in model["classes"] if n.startswith(f"{sdk.lang}:")}
             classes = (own or here(model["classes"]) - specific) & set(sdk.models)
             seen |= classes
-            if not classes:
-                if sdk.lang not in model.get("not_in", {}):
-                    yield f"{place}: no model for this answer"
-                continue
-            documented = self._documented(model)
-            for name in sorted(classes):
-                for field in sorted(sdk.models[name] - documented - here(model.get("own"))):
-                    yield f"{name}.{field}: {place} has no such field"
-                for field in sorted(documented - sdk.models[name] - here(model.get("unread"))):
-                    yield f"{name}: the field {field} of {place} is dropped"
+            if not classes and sdk.lang not in model.get("not_in", {}):
+                yield f"{model['from'][0]}: no model for this answer"
+            # Each route by itself: a field that only one of them lost reads as empty there.
+            for place in model["from"]:
+                documented = self.api.fields_at(place)
+                known = documented | here(model.get("own")) | set(model.get("absent", {}).get(place, []))
+                for name in sorted(classes):
+                    for field in sorted(sdk.models[name] - known):
+                        yield f"{name}.{field}: {place} has no such field"
+                    for field in sorted(documented - sdk.models[name] - here(model.get("unread"))):
+                        yield f"{name}: the field {field} of {place} is dropped"
         for name in sorted(set(sdk.models) - seen):
             if sdk.models[name]:
                 yield f"{name}: not under contract.models in spec/parity.yaml"
+
+
+def camel(code: str) -> str:
+    """QUERY_TIMEOUT as QueryTimeoutError."""
+    return "".join(word.capitalize() for word in code.removesuffix("_ERROR").split("_")) + "Error"
+
+
+def stem(name: str) -> str:
+    """The class without what the languages write apart: Error or Exception, and the case of API."""
+    return re.sub(r"(Error|Exception)$", "", name).lower()

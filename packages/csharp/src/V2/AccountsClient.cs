@@ -36,7 +36,7 @@ public sealed class AccountsClient
                 .Add("sort", sort),
             CacheTtl = TimeSpan.FromMinutes(1),
         };
-        return await operation.ReadAsync<AccountListResponse>(_transport, "accounts", ct).ConfigureAwait(false);
+        return await operation.ReadAsync<AccountListResponse>(_transport, ct).ConfigureAwait(false);
     }
 
     /// <summary>Fetch a single account by id.</summary>
@@ -58,6 +58,6 @@ public sealed class AccountsClient
     {
         ArgumentException.ThrowIfNullOrEmpty(accountId);
         var operation = new Operation("POST /v2/accounts/{account_id}/sync", accountId) { IdempotencyKey = idempotencyKey };
-        return await operation.ReadAsync<SyncStartResponse>(_transport, "sync_session_id", ct).ConfigureAwait(false);
+        return await operation.ReadAsync<SyncStartResponse>(_transport, ct).ConfigureAwait(false);
     }
 }

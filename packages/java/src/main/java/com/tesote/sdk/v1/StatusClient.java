@@ -15,11 +15,11 @@ public final class StatusClient {
 
     /** Public health check. Auth not required server-side. */
     public Status status() {
-        return Operation.of("GET /status").read(transport, "status", Status.class);
+        return Operation.of("GET /status").read(transport, Status.class);
     }
 
     /** Identity of the API key owner. Requires auth. */
     public Whoami whoami() {
-        return Operation.of("GET /whoami").read(transport, "client", Whoami.class);
+        return Operation.of("GET /whoami").read(transport, Whoami.class);
     }
 }

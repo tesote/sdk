@@ -2,6 +2,8 @@ package tesote
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -20,17 +22,23 @@ var mutatingMethods = map[string]struct{}{
 // RequestOptions tunes a single transport call.
 type RequestOptions struct {
 	Query map[string]string
-	Body  any
+	// Body is sent as JSON. A mutation without one sends an empty object.
+	Body any
 	// IdempotencyKey is sent as a header, for tracing. The API does not
 	// deduplicate by it, so it does not make a request safe to repeat.
 	IdempotencyKey string
-	// RetrySafe says that sending this mutation twice changes nothing on the
-	// server, so it may go out again when its answer is lost. Reads always may.
-	RetrySafe    bool
-	CacheTTL     time.Duration
+	CacheTTL       time.Duration
+	// ExtraHeaders replace the headers of the same name that the SDK sets.
 	ExtraHeaders map[string]string
 	// Out, if non-nil and the response is 2xx, decodes the JSON response into it.
 	Out any
+	// RetrySafe says that sending this mutation twice changes nothing on the
+	// server, so it may go out again when its answer is lost. Reads always may.
+	RetrySafe bool
+	// RequiredKeys are the keys a JSON answer must have, and not as null; an
+	// answer without one is an error and is not cached. "results.account_id" is
+	// the key account_id of results, or of every entry when results is a list.
+	RequiredKeys []string
 }
 
 // Response is what Do returns on success.
@@ -65,23 +73,29 @@ func (c *Client) buildURL(path string, query map[string]string) (string, error) 
 	return full + "?" + values.Encode(), nil
 }
 
-func (c *Client) applyHeaders(req *http.Request, call *exchange) {
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.userAgent)
-	if _, isMutating := mutatingMethods[call.method]; isMutating {
+// headers are what the request sends, the same on every attempt.
+func (c *Client) headers(mutating bool, idempotencyKey string, extra map[string]string) http.Header {
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+c.apiKey)
+	h.Set("Accept", "application/json")
+	h.Set("User-Agent", c.userAgent)
+	if mutating {
 		// why: the API answers 415 to a mutation without it, an empty one included
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", call.idempotencyKey)
+		h.Set("Content-Type", "application/json")
+		h.Set("Idempotency-Key", idempotencyKey)
 	}
-	for k, v := range call.headers {
-		req.Header.Set(k, v)
+	for k, v := range extra {
+		h.Set(k, v)
 	}
+	return h
 }
 
-func (c *Client) cacheKey(method, fullURL string) string {
+// cacheKey tells the answers of one credential from those of another in a shared
+// CacheBackend, without storing a credential.
+func cacheKey(method, fullURL string, headers http.Header) string {
+	scope := sha256.Sum256([]byte(headers.Get("Authorization")))
 	// why: the URL holds the base URL and the sorted query from buildURL
-	return method + " " + fullURL + " " + c.cacheScope
+	return method + " " + fullURL + " " + hex.EncodeToString(scope[:])
 }
 
 func (c *Client) newIdempotencyKey() (string, error) {

@@ -14,10 +14,10 @@ public final class StatusClient {
     public StatusClient(Transport transport) { this.transport = transport; }
 
     public Status status() {
-        return Operation.of("GET /v2/status").read(transport, "status", Status.class);
+        return Operation.of("GET /v2/status").read(transport, Status.class);
     }
 
     public Whoami whoami() {
-        return Operation.of("GET /v2/whoami").read(transport, "client", Whoami.class);
+        return Operation.of("GET /v2/whoami").read(transport, Whoami.class);
     }
 }

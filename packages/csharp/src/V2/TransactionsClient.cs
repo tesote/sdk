@@ -18,6 +18,9 @@ public sealed class TransactionsClient
     private const int SearchMaxPerPage = 250;
     private const int BulkMaxPerPage = 1000;
 
+    // What a search takes and the API does not count as a filter.
+    private static readonly string[] NoFilter = ["page", "per_page", "start_date", "end_date"];
+
     private readonly Transport _transport;
 
     internal TransactionsClient(Transport transport)
@@ -119,7 +122,7 @@ public sealed class TransactionsClient
             Params = (filters ?? new ListFilters()).Build(),
             CacheTtl = TimeSpan.FromMinutes(1),
         };
-        return await operation.ReadAsync<TransactionListResponse>(_transport, "transactions", ct).ConfigureAwait(false);
+        return await operation.ReadAsync<TransactionListResponse>(_transport, ct).ConfigureAwait(false);
     }
 
     /// <summary>Export transactions as CSV or JSON file. Returns raw bytes plus content-type.</summary>
@@ -203,7 +206,7 @@ public sealed class TransactionsClient
             RetrySafe = HasOwnCursor(request),
             IdempotencyKey = idempotencyKey,
         };
-        return await operation.ReadAsync<SyncResult>(_transport, "added", ct).ConfigureAwait(false);
+        return await operation.ReadAsync<SyncResult>(_transport, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -225,7 +228,7 @@ public sealed class TransactionsClient
             RetrySafe = HasOwnCursor(request),
             IdempotencyKey = idempotencyKey,
         };
-        return await operation.ReadAsync<SyncResult>(_transport, "added", ct).ConfigureAwait(false);
+        return await operation.ReadAsync<SyncResult>(_transport, ct).ConfigureAwait(false);
     }
 
     private static Params SyncParams(SyncRequest request)
@@ -307,7 +310,7 @@ public sealed class TransactionsClient
             RetrySafe = true, // why: it only reads; POST carries the list of accounts.
             IdempotencyKey = idempotencyKey,
         };
-        var answer = await operation.ReadAsync<BulkResponse>(_transport, "results", ct).ConfigureAwait(false);
+        var answer = await operation.ReadAsync<BulkResponse>(_transport, ct).ConfigureAwait(false);
         // why: the total is capped by the API, so a full page is the sign that there is another.
         return new BulkResponse(answer.BulkResults.Select(result => result with
         {
@@ -316,7 +319,8 @@ public sealed class TransactionsClient
     }
 
     /// <summary>
-    /// Find transactions across every account the API key can read. It needs <paramref name="query"/> or a filter.
+    /// Find transactions across every account the API key can read. It needs <paramref name="query"/>,
+    /// <paramref name="accountId"/> or a filter; a page, StartDate and EndDate alone are not enough.
     /// <paramref name="limit"/> is another name for <see cref="ListFilters.PerPage"/>, up to 250.
     /// <paramref name="offset"/> is sent as the page, so it must be a multiple of <paramref name="limit"/>.
     /// </summary>
@@ -328,19 +332,19 @@ public sealed class TransactionsClient
         ListFilters? filters = null,
         CancellationToken ct = default)
     {
-        var parameters = (filters ?? new ListFilters()).Build();
-        if (string.IsNullOrEmpty(query) && parameters.Values.Count == 0)
+        var parameters = (filters ?? new ListFilters()).Build()
+            .Add("q", string.IsNullOrEmpty(query) ? null : query)
+            .Add("tesote_account_id", accountId);
+        if (!parameters.Values.Keys.Except(NoFilter).Any())
         {
-            throw new ArgumentException("Give a query or a filter.", nameof(query));
+            throw new ArgumentException(
+                "Give a query, an account or a filter; to the API a page, StartDate and EndDate are none.", nameof(query));
         }
         var operation = new Operation("GET /v2/transactions/search")
         {
-            Params = parameters
-                .Add("q", string.IsNullOrEmpty(query) ? null : query)
-                .Add("tesote_account_id", accountId)
-                .AddPage(limit, offset, SearchMaxPerPage),
+            Params = parameters.AddPage(limit, offset, SearchMaxPerPage),
         };
-        var found = await operation.ReadAsync<SearchResult>(_transport, "pagination", ct).ConfigureAwait(false);
+        var found = await operation.ReadAsync<SearchResult>(_transport, ct).ConfigureAwait(false);
         return found with { Total = found.Pagination!.TotalCount };
     }
 }

@@ -4,7 +4,8 @@
  * {@link call} sends nothing that is not in it.
  */
 
-import { ConfigError, TransportError } from './errors.js';
+import { ANSWERS } from './answers.js';
+import { ConfigError } from './errors.js';
 import type { ResponseEnvelope, Transport } from './transport.js';
 
 export const OPERATIONS = {
@@ -106,8 +107,6 @@ export interface CallOptions {
   ids?: readonly string[];
   /** Sent in the query of a GET and in the body of anything else. */
   params?: object;
-  /** The key a JSON answer must have; without it the answer is not the one the SDK knows. */
-  expects?: string;
   responseType?: 'auto' | 'text';
   cacheTtl?: number;
   retrySafe?: boolean;
@@ -125,8 +124,9 @@ export async function call<T>(
 ): Promise<ResponseEnvelope<T>> {
   const [method, template] = operation.split(' ') as [string, string];
   const params = definedParams(operation, opts.params ?? {});
-  const res = await transport.request<T>({
+  return await transport.request<T>({
     method,
+    requiredKeys: ANSWERS[operation] ?? [],
     path: fillPath(template, opts.ids ?? []),
     ...(method === 'GET' ? { query: params } : { body: params }),
     ...(opts.responseType === 'text'
@@ -136,8 +136,6 @@ export async function call<T>(
     ...(opts.retrySafe !== undefined ? { retrySafe: opts.retrySafe } : undefined),
     ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : undefined),
   });
-  if (opts.expects !== undefined) expectKey(operation, res, opts.expects);
-  return res;
 }
 
 function definedParams(
@@ -162,20 +160,6 @@ function fillPath(template: string, ids: readonly string[]): string {
     const id = rest.shift();
     if (id === undefined || id === '') throw invalidArgument(`${name} is required`);
     return encodeURIComponent(id);
-  });
-}
-
-function expectKey(operation: Operation, res: ResponseEnvelope<unknown>, key: string): void {
-  const { data } = res;
-  if (data !== null && typeof data === 'object') {
-    const value = (data as Record<string, unknown>)[key];
-    if (value !== undefined && value !== null) return;
-  }
-  throw new TransportError({
-    errorCode: 'INVALID_RESPONSE',
-    message: `${operation} answered ${res.status} without "${key}"`,
-    httpStatus: res.status,
-    requestId: res.requestId,
   });
 }
 

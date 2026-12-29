@@ -17,7 +17,6 @@ export class V1AccountsClient {
   async list(params: AccountListParams = {}): Promise<AccountListResponse> {
     const res = await call<AccountListResponse>(this.transport, 'GET /v1/accounts', {
       params,
-      expects: 'accounts',
       cacheTtl: 60,
     });
     return res.data;
@@ -40,7 +39,6 @@ export class V1AccountsClient {
   async get(id: string): Promise<Account> {
     const res = await call<{ account: Account }>(this.transport, 'GET /v1/accounts/{accountId}', {
       ids: [id],
-      expects: 'account',
       cacheTtl: 300,
     });
     return res.data.account;

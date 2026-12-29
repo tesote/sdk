@@ -6,8 +6,8 @@ All notable changes to this SDK are documented here. Format: [Keep a Changelog](
 
 ### Fixed
 
-- The opt-in cache is separate per API key. Please update if one process uses more than
-  one key.
+- The opt-in cache is separate per credential: the API key, or the `Authorization` in the
+  `ExtraHeaders` of a request. Please update if one process uses more than one.
 - A search sends the account, `limit` and `offset` as the API reads them. `limit` and
   `offset` name a page, so `offset` is a multiple of `limit`; the same holds for bulk.
   `total` is the total of the search.
@@ -21,18 +21,25 @@ All notable changes to this SDK are documented here. Format: [Keep a Changelog](
   earlier page. A sync without a cursor, an account sync and any other mutation are sent
   once. A 429 is repeated for every request.
 - `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
-- A 2xx answer that is not JSON, or that lacks what the call returns, is an `*APIError`
-  with the code `DECODE_ERROR`, not an empty result.
+- A `Retry-After` of up to 60 seconds is waited for in full. After a longer one the error
+  comes at once, with `RetryAfter`.
+- A 2xx answer that is not JSON, or that lacks a part of what the call returns, is
+  an `*APIError` with the code `DECODE_ERROR`, not an empty result, and is not
+  cached. In a bulk fetch that holds for every account.
 - A call without a deadline in its context gets 30 seconds per attempt, unless
   `Options.HTTPClient` is your own.
-- The numbers in `SyncPerformance` are `*float64`: the API sends null until they are
-  measured.
 - A cache hit fills `Out`.
 - Every mutation has a `Content-Type`, also without a body; `Accounts.Sync` works.
 - A timeout while the body is read matches `ErrTimeout`.
+- A mutation that is not safe to repeat is also sent once by `net/http`, when a kept-alive
+  connection drops. Without a `Body` it sends an empty JSON object.
+- `Transactions.Search` takes an `AccountID` alone. A page, `StartDate` and `EndDate` are no
+  filter to the API; alone they return `*ConfigError`.
 
 ### Changed
 
+- **Type change:** the fields of `SyncPerformance` are `*float64`, nil until the API has
+  measured them; before, a measured score could not be read and a missing one was 0.
 - An argument the API would ignore returns `*ConfigError` before anything is sent: scope
   and cursors in a search; scope, pages and cursors in an export;
   `IncludeRunningBalance: true` in a sync, which a setting of the workspace decides.
@@ -48,7 +55,8 @@ All notable changes to this SDK are documented here. Format: [Keep a Changelog](
 - Errors `ErrQueryTimeout` (also matches `ErrServiceUnavailable`), `ErrInvalidStatus`,
   `ErrForbiddenAccountScope`, `ErrForbiddenActionScope`, `ErrAccountNotSyncable` (also
   matches `ErrUnprocessableContent`), each with its typed error.
-- `RequestOptions.RetrySafe`, for requests you send through the transport yourself.
+- `RequestOptions.RetrySafe` and `RequiredKeys`, for requests you send with `Client.Do`
+  yourself.
 
 ### Deprecated
 

@@ -109,7 +109,7 @@ func shouldRetry(err error, mayRepeat bool) bool {
 	}
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
-		return isRetryableStatus(apiErr.HTTPStatus) &&
+		return isRetryableStatus(apiErr.HTTPStatus) && apiErr.RetryAfter <= maxRetryAfter &&
 			(mayRepeat || apiErr.HTTPStatus == http.StatusTooManyRequests)
 	}
 	return mayRepeat && (errors.Is(err, ErrTimeout) || errors.Is(err, ErrNetwork))

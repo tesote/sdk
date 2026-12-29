@@ -45,7 +45,7 @@ public final class TransactionsClient {
         return Operation.of("GET /v2/accounts/{account_id}/transactions", accountId)
                 .with(params.toParams())
                 .cacheTtl(LIST_CACHE)
-                .read(transport, "transactions", TransactionsPage.class);
+                .read(transport, TransactionsPage.class);
     }
 
     public Transaction get(String id) {
@@ -90,7 +90,7 @@ public final class TransactionsClient {
         return operation
                 .with(params.put("count", request.count).put("cursor", request.cursor))
                 .retrySafe(!cursor.isEmpty() && !cursor.equals("now"))
-                .read(transport, "added", SyncTransactionsResponse.class);
+                .read(transport, SyncTransactionsResponse.class);
     }
 
     /** One page of transactions for each of up to 100 accounts. */
@@ -100,17 +100,21 @@ public final class TransactionsClient {
                 .with(request.toParams())
                 // why: it only reads; POST carries the list of accounts.
                 .retrySafe(true)
-                .read(transport, "results", BulkResponse.class);
+                .read(transport, BulkResponse.class);
         return new BulkResponse(answer.bulkResults().stream()
                 .map(BulkResponse.BulkResult::withHasMore).toList());
     }
 
-    /** Transactions across every account the API key can read. Needs {@code q} or a filter. */
+    /**
+     * Transactions across every account the API key can read. Needs {@code q}, an account or a
+     * filter: a page, {@code startDate} and {@code endDate} alone are none to the API, which
+     * answers with an InvalidQueryException.
+     */
     public TransactionsSearchResponse search(SearchParams params) {
         Objects.requireNonNull(params, "params");
         TransactionsSearchResponse answer = Operation.of("GET /v2/transactions/search")
                 .with(params.toParams())
-                .read(transport, "pagination", TransactionsSearchResponse.class);
+                .read(transport, TransactionsSearchResponse.class);
         return new TransactionsSearchResponse(answer.transactions(),
                 answer.pagination().totalCount(), answer.pagination());
     }

@@ -39,9 +39,8 @@ func (o SyncSessionsListOptions) params() api.Params {
 func (s *SyncSessionsService) List(ctx context.Context, accountID string, opts SyncSessionsListOptions) (*tesote.SyncSessionListResponse, error) {
 	out := &tesote.SyncSessionListResponse{}
 	_, err := api.Call(ctx, s.client, "GET /v2/accounts/{account_id}/sync_sessions", api.Options{
-		Params:  opts.params(),
-		Expects: "sessions",
-		Out:     out,
+		Params: opts.params(),
+		Out:    out,
 	}, accountID)
 	if err != nil {
 		return nil, err
@@ -63,8 +62,7 @@ func (s *SyncSessionsService) List(ctx context.Context, accountID string, opts S
 func (s *SyncSessionsService) Get(ctx context.Context, accountID, sessionID string) (*tesote.SyncSession, error) {
 	out := &tesote.SyncSession{}
 	_, err := api.Call(ctx, s.client, "GET /v2/accounts/{account_id}/sync_sessions/{session_id}", api.Options{
-		Expects: "id",
-		Out:     out,
+		Out: out,
 	}, accountID, sessionID)
 	if err != nil {
 		return nil, err

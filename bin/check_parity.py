@@ -8,7 +8,7 @@ for identifiers and flag any that never appear. False positives are preferred
 over false negatives — the manifest is the source of truth.
 
 Then bin/contract.py compares, name by name, the operations, parameters, response
-fields and error codes of every SDK with the API description in spec/. A name the
+fields and error classes of every SDK with the API description in spec/. A name the
 API does not have fails, and so does one the SDK leaves out.
 
 Exit codes:
@@ -167,7 +167,7 @@ def main() -> int:
     print(f"# repo:   {REPO_ROOT}")
     print()
 
-    contract = Contract(REPO_ROOT, manifest["contract"])
+    contract = Contract(REPO_ROOT, manifest["errors"], manifest["contract"])
     stale = contract.stale_exceptions()
     any_failures = bool(stale)
     if stale:

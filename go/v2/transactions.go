@@ -84,7 +84,6 @@ func (s *TransactionsService) ListForAccount(ctx context.Context, accountID stri
 	out := &tesote.TransactionListResponse{}
 	_, err := api.Call(ctx, s.client, "GET /v2/accounts/{account_id}/transactions", api.Options{
 		Params:   filter.params(),
-		Expects:  "transactions",
 		Out:      out,
 		CacheTTL: time.Minute,
 	}, accountID)
@@ -100,7 +99,6 @@ func (s *TransactionsService) Get(ctx context.Context, id string) (*tesote.Trans
 		Transaction *tesote.Transaction `json:"transaction"`
 	}
 	_, err := api.Call(ctx, s.client, "GET /v2/transactions/{transaction_id}", api.Options{
-		Expects:  "transaction",
 		Out:      &out,
 		CacheTTL: 5 * time.Minute,
 	}, id)
@@ -233,7 +231,6 @@ func (s *TransactionsService) sync(ctx context.Context, operation string, params
 	out := &tesote.TransactionSyncResponse{}
 	_, err := api.Call(ctx, s.client, operation, api.Options{
 		Params:         params,
-		Expects:        "added",
 		Out:            out,
 		RetrySafe:      cursor != "" && cursor != "now",
 		IdempotencyKey: opts.IdempotencyKey,
@@ -276,7 +273,6 @@ func (s *TransactionsService) Bulk(ctx context.Context, opts BulkOptions) (*teso
 	out := &tesote.BulkTransactionsResponse{}
 	_, err := api.Call(ctx, s.client, "POST /v2/transactions/bulk", api.Options{
 		Params:         params,
-		Expects:        "results",
 		Out:            out,
 		RetrySafe:      true, // why: it only reads; POST carries the list of accounts
 		IdempotencyKey: opts.IdempotencyKey,
@@ -303,22 +299,25 @@ type SearchOptions struct {
 }
 
 // Search finds transactions across every account the API key can read. It needs
-// Q or a filter. GET /v2/transactions/search.
+// Q, AccountID or a filter; a page, StartDate and EndDate alone are not enough.
+// GET /v2/transactions/search.
 func (s *TransactionsService) Search(ctx context.Context, opts SearchOptions) (*tesote.SearchTransactionsResponse, error) {
 	params := opts.Filter.params()
 	params.Text("q", opts.Q)
-	if len(params) == 0 {
-		return nil, &tesote.ConfigError{Field: "Q", Message: "give Q or a filter"}
-	}
 	params.Text("tesote_account_id", opts.AccountID)
+	if !params.HasOtherThan("page", "per_page", "start_date", "end_date") {
+		return nil, &tesote.ConfigError{
+			Field:   "Q",
+			Message: "give Q, AccountID or a filter; to the API a page, StartDate and EndDate are none",
+		}
+	}
 	if err := params.Page(opts.Limit, opts.Offset, searchMaxPerPage); err != nil {
 		return nil, err
 	}
 	out := &tesote.SearchTransactionsResponse{}
 	_, err := api.Call(ctx, s.client, "GET /v2/transactions/search", api.Options{
-		Params:  params,
-		Expects: "pagination",
-		Out:     out,
+		Params: params,
+		Out:    out,
 	})
 	if err != nil {
 		return nil, err

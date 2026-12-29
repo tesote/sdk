@@ -33,7 +33,6 @@ final class TransactionSync
         return SyncResult::fromArray(Operations::call(
             $transport,
             $operation,
-            expects: 'added',
             ids: $ids,
             params: $body,
             opts: [

@@ -5,6 +5,7 @@ require 'openssl'
 require 'securerandom'
 require 'uri'
 
+require_relative 'answers'
 require_relative 'errors'
 require_relative 'redaction'
 require_relative 'version'
@@ -70,6 +71,9 @@ module TesoteSdk
     # Neither clears within a backoff: a query too heavy for the server, and the per-account
     # sync limit.
     NEVER_RETRIED_CODES = %w[QUERY_TIMEOUT SYNC_RATE_LIMIT_EXCEEDED].freeze
+    # The longest wait, in seconds, that the API may ask for and the client sits out: a window of
+    # its rate limit. After a longer one the error is raised at once, with retry_after.
+    MAX_RETRY_AFTER = 60
 
     attr_reader :api_key, :base_url, :version_segment, :user_agent,
                 :open_timeout, :read_timeout, :max_attempts, :base_delay,
@@ -118,7 +122,11 @@ module TesoteSdk
     #                           lost connection, 502, 503 or 504. Default: true for a GET,
     #                           false for a mutation.
     #   :cache                → false to bypass; { ttl: int } to enable TTL cache
-    #   :extra_headers        → hash of additional headers
+    #   :extra_headers        → hash of headers; one replaces the SDK's of the same name
+    #   :required_keys        → keys a JSON answer must have, and not as nil. An answer without
+    #                           one raises a TransportError and is not cached.
+    #                           'results.account_id' is the key account_id of results, or of
+    #                           every entry when results is a list.
     def request(method, path, query: nil, body: nil, opts: {})
       method_upper = method.to_s.upcase
       uri = build_uri(path, query)
@@ -171,8 +179,10 @@ module TesoteSdk
 
     def execute_request(method_upper, uri, body, opts)
       cache_key = cache_key_for(method_upper, uri, opts)
+      required_keys = opts.fetch(:required_keys, [])
       cached = cache_lookup(method_upper, cache_key, opts)
-      return cached unless cached.nil?
+      # why: an entry stored by a call that required fewer keys is no answer to this one
+      return cached unless cached.nil? || Answers.missing_key(cached, required_keys)
 
       request_summary = build_request_summary(method_upper, uri, body)
       response, body_str, attempts = perform_with_retries(method_upper, uri, body, opts, request_summary)
@@ -182,9 +192,12 @@ module TesoteSdk
 
       status = response.code.to_i
       if status >= 200 && status < 300
-        parsed = parse_json(body_str, status, request_summary, attempts)
-        cache_store(method_upper, cache_key, parsed, opts)
+        # why: the server has changed, whether or not this answer can be read
         bust_cache_for_mutation(method_upper, uri)
+        failed = { http_status: status, request_id: last_request_id, response_body: body_str,
+                   request_summary: request_summary, attempts: attempts }
+        parsed = parse_json(body_str, required_keys, failed)
+        cache_store(method_upper, cache_key, parsed, opts)
         return parsed
       end
 
@@ -252,8 +265,9 @@ module TesoteSdk
           next
         end
 
-        if attempt < max_attempts && retry_status?(response, body_str, retry_safe)
-          sleep_for(retry_after_for(response, attempt))
+        wait = attempt < max_attempts ? wait_before_retry(response, body_str, retry_safe, attempt) : nil
+        if wait
+          sleep_for(wait)
           next
         end
 
@@ -261,15 +275,21 @@ module TesoteSdk
       end
     end
 
+    # Seconds until the same request may go out again after this answer; nil when it may not.
+    #
     # 429 means the API refused the request before acting on it. After 502, 503 and 504 it may
     # have acted, so only a request that is safe to repeat goes again.
-    def retry_status?(response, body_str, retry_safe)
+    def wait_before_retry(response, body_str, retry_safe, attempt)
       status = response.code.to_i
-      return false unless RETRYABLE_STATUSES.include?(status)
-      return false unless retry_safe || status == 429
+      return unless RETRYABLE_STATUSES.include?(status) && (retry_safe || status == 429)
 
-      envelope = ApiError.parse_body(body_str)
-      !(envelope.is_a?(Hash) && NEVER_RETRIED_CODES.include?(envelope['error_code']))
+      envelope = ApiError.envelope(body_str)
+      return if NEVER_RETRIED_CODES.include?(envelope['error_code'])
+
+      retry_after = ApiError.parse_retry_after(response, envelope['retry_after'])
+      return backoff_delay(attempt) if retry_after.nil?
+
+      retry_after if retry_after <= MAX_RETRY_AFTER
     end
 
     def send_once(method, uri, body, opts, idempotency_key)
@@ -337,13 +357,6 @@ module TesoteSdk
       [capped + jitter, max_delay].min
     end
 
-    def retry_after_for(response, attempt)
-      header = response['retry-after'] || response['Retry-After']
-      return Integer(header) if header && header.match?(/\A\d+\z/)
-
-      backoff_delay(attempt)
-    end
-
     def sleep_for(seconds)
       return if seconds.nil? || seconds <= 0
 
@@ -371,20 +384,19 @@ module TesoteSdk
       nil
     end
 
-    # Raises on a success body that is not JSON: half an answer is not an empty one.
-    def parse_json(body_str, status, request_summary, attempts)
-      return nil if body_str.nil? || body_str.empty?
+    # Raises on a success body that is not JSON or lacks a required key: half an answer is not
+    # an empty one. `failed` are the fields of the error.
+    def parse_json(body_str, required_keys, failed)
+      parsed = body_str.empty? ? nil : JSON.parse(body_str)
+      missing = Answers.missing_key(parsed, required_keys)
+      return parsed if missing.nil?
 
-      JSON.parse(body_str)
+      summary = failed[:request_summary]
+      raise TransportError.new("#{summary[:method]} #{summary[:path]} answered without \"#{missing}\"",
+                               error_code: 'INVALID_RESPONSE', **failed)
     rescue JSON::ParserError => e
-      raise TransportError.new("the API answered #{status} with a body that is not valid JSON",
-                               error_code: 'INVALID_RESPONSE',
-                               http_status: status,
-                               request_id: last_request_id,
-                               response_body: body_str,
-                               request_summary: request_summary,
-                               attempts: attempts,
-                               cause: e)
+      raise TransportError.new("the API answered #{failed[:http_status]} with a body that is not valid JSON",
+                               error_code: 'INVALID_RESPONSE', cause: e, **failed)
     end
 
     def cache_key_for(method, uri, opts)
@@ -393,7 +405,10 @@ module TesoteSdk
       return nil if opts[:cache] == false
       return nil unless opts[:cache].is_a?(Hash)
 
-      [method, uri.to_s, api_key_digest].join('|')
+      # why: a cache backend can be shared by clients of different keys; the digest of what is
+      # sent keeps their answers apart without storing a key
+      authorization = build_request(method, uri, nil, opts, nil)['Authorization']
+      [method, uri.to_s, Digest::SHA256.hexdigest(authorization)].join('|')
     end
 
     def cache_lookup(_method, cache_key, opts)
@@ -420,12 +435,6 @@ module TesoteSdk
       return unless cache_backend.respond_to?(:clear)
 
       cache_backend.clear
-    end
-
-    def api_key_digest
-      # why: a cache backend can be shared by clients of different keys; the digest keeps
-      # their answers apart without storing a key
-      @api_key_digest ||= Digest::SHA256.hexdigest(api_key)
     end
 
     def log(event, payload)

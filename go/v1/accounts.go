@@ -35,7 +35,6 @@ func (s *AccountsService) List(ctx context.Context, opts AccountsListOptions) (*
 	out := &tesote.AccountListResponse{}
 	_, err := api.Call(ctx, s.client, "GET /v1/accounts", api.Options{
 		Params:   opts.params(),
-		Expects:  "accounts",
 		Out:      out,
 		CacheTTL: time.Minute,
 	})
@@ -51,7 +50,6 @@ func (s *AccountsService) Get(ctx context.Context, id string) (*tesote.Account, 
 		Account *tesote.Account `json:"account"`
 	}
 	_, err := api.Call(ctx, s.client, "GET /v1/accounts/{account_id}", api.Options{
-		Expects:  "account",
 		Out:      &out,
 		CacheTTL: 5 * time.Minute,
 	}, id)

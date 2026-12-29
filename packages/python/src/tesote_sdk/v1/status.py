@@ -15,12 +15,12 @@ class StatusResource:
 
     def status(self) -> StatusResponse:
         """GET /status. Always succeeds."""
-        body = call(self._transport, "GET /status", expects="status")
+        body = call(self._transport, "GET /status")
         return StatusResponse.from_dict(body)
 
     def whoami(self) -> WhoAmI:
         """GET /whoami. Requires auth."""
-        body = call(self._transport, "GET /whoami", expects="client")
+        body = call(self._transport, "GET /whoami")
         return WhoAmI.from_dict(body)
 
 

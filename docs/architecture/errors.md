@@ -71,9 +71,11 @@ TesoteError                       (base; catch-all only as last resort)
 | C#         | `RateLimitExceededException : TesoteException` |
 | Go         | sentinel + typed: `ErrRateLimitExceeded` and `*RateLimitExceededError` implementing `error`; use `errors.As` |
 
-Class names mirror so docs and stack traces stay searchable. In Go a 2xx that cannot be read is an `*APIError` with the code `DECODE_ERROR`.
+Class names mirror so docs and stack traces stay searchable.
 
-`spec/error_codes.txt` has every code the API sends; `bin/check_parity.py` fails when an SDK has no class for one.
+Go has no subclasses. `*QueryTimeoutError` and `*AccountNotSyncableError` are types of their own: `errors.Is` finds them under their own sentinel and under that of the parent above (`ErrServiceUnavailable`, `ErrUnprocessableContent`), `errors.As` only under their own type or `*APIError`. In Go a 2xx that cannot be read is an `*APIError` with the code `DECODE_ERROR`.
+
+`spec/error_codes.txt` has every code the API sends; `bin/check_parity.py` fails when the dispatcher of an SDK has no entry for one, or gives it another class.
 
 ## "Good error" in practice
 

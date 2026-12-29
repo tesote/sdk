@@ -27,7 +27,7 @@ export class V2SyncSessionsClient {
     const res = await call<{ total: number; sessions: SyncSession[] }>(
       this.transport,
       'GET /v2/accounts/{accountId}/sync_sessions',
-      { ids: [accountId], params, expects: 'sessions' },
+      { ids: [accountId], params },
     );
     const sessions = res.data.sessions.map(readSession);
     const limit = Math.min(params.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
@@ -60,7 +60,7 @@ export class V2SyncSessionsClient {
     const res = await call<SyncSession>(
       this.transport,
       'GET /v2/accounts/{accountId}/sync_sessions/{sessionId}',
-      { ids: [accountId, sessionId], expects: 'id' },
+      { ids: [accountId, sessionId] },
     );
     return readSession(res.data);
   }

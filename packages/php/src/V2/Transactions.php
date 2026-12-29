@@ -29,7 +29,6 @@ final class Transactions
         return Transaction::fromArray(Operations::call(
             $this->transport,
             'GET /v2/transactions/{transaction_id}',
-            expects: 'transaction',
             ids: [$id],
             opts: ['cacheTtl' => self::SHOW_TTL],
         )['transaction']);
@@ -71,7 +70,6 @@ final class Transactions
         return BulkResult::fromArray(Operations::call(
             $this->transport,
             'POST /v2/transactions/bulk',
-            expects: 'results',
             params: Operations::toPage($body, self::BULK_MAX_PER_PAGE),
             // why: it only reads; POST carries the list of accounts.
             opts: ['idempotencyKey' => $idempotencyKey, 'retrySafe' => true],
@@ -79,7 +77,9 @@ final class Transactions
     }
 
     /**
-     * Find transactions across every account the API key can read. It needs q or a filter.
+     * Find transactions across every account the API key can read. It needs q,
+     * account_id or a filter: a page, start_date and end_date alone are none to the API,
+     * which answers with an InvalidQueryException.
      *
      * limit is another name for per_page, up to 250. offset is sent as the page, so it
      * must be a multiple of limit.
@@ -113,7 +113,6 @@ final class Transactions
         return TransactionSearchResult::fromArray(Operations::call(
             $this->transport,
             'GET /v2/transactions/search',
-            expects: 'pagination',
             params: Operations::toPage(Operations::nameAccount($query), self::SEARCH_MAX_PER_PAGE),
         ));
     }

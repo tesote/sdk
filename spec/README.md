@@ -1,6 +1,6 @@
 # spec/
 
-The API contract that every SDK is checked against. Public: no ticket numbers, no source-file names.
+The API contract that every SDK is checked against. Public: no ticket numbers, no source-file names; `bin/vendor_spec.py` refuses a document with one, and has the sample references that only look like a ticket by name.
 
 | File | What it is |
 |---|---|
@@ -8,13 +8,16 @@ The API contract that every SDK is checked against. Public: no ticket numbers, n
 | `error_codes.txt` | Every `error_code` the API sends |
 | `parity.yaml` | Written by hand: the methods and error classes every SDK has, and under `contract` how the models map to the description, with every exception and its reason |
 
-`bin/check_parity.py` reads all of them. For each SDK it takes the operations table and the models from the source and fails on:
+`bin/check_parity.py` reads all of them. For each SDK it takes the operations table, the keys an answer must have, the models and the error dispatcher from the source and fails on:
 
-- an operation, parameter name or response field that the description does not have
-- one that the description has and the SDK leaves out
-- an API path written outside the operations table
-- an error code without a class
+- an operation, parameter name or response field that the description does not have; parameters of the query and of the body are compared apart, response fields for every route by itself
+- one that the description or `undocumented` has and the SDK leaves out
+- a key that an answer must have and the description does not
+- an API path written outside the operations table, or a request that goes around it
+- an error code that the dispatcher gives no class, or another one
 - an exception in `parity.yaml` that is no longer needed
+
+That a parameter of the table is really sent is for the tests of each SDK: one sets every option of every method and compares what goes over the wire with the table. `bin/test-check.sh` changes the description and the sources, and expects each of these to fail.
 
 ## Refresh
 
@@ -23,4 +26,4 @@ bin/vendor_spec.py <v1.yaml> <v2.yaml> <error codes file>
 bin/check_parity.py
 ```
 
-The first takes the documents the API serves and the file that lists its error codes, and refuses text that does not belong in a public repository. The second then lists what the SDKs have to change. When the resources or the errors change, update `docs/architecture/resources.md` or `docs/architecture/errors.md` in the same PR.
+The first takes the documents the API serves and the file that lists its error codes. The second then lists what the SDKs have to change. When the resources or the errors change, update `docs/architecture/resources.md` or `docs/architecture/errors.md` in the same PR.

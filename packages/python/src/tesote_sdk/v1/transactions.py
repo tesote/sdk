@@ -37,7 +37,6 @@ class TransactionsResource:
             self._transport,
             "GET /v1/accounts/{account_id}/transactions",
             account_id,
-            expects="transactions",
             params={
                 "start_date": start_date,
                 "end_date": end_date,
@@ -80,7 +79,6 @@ class TransactionsResource:
             self._transport,
             "GET /v1/transactions/{transaction_id}",
             transaction_id,
-            expects="transaction",
             cache_ttl=cache_ttl,
         )
         return Transaction.from_dict(body["transaction"])

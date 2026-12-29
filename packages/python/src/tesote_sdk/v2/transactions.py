@@ -59,7 +59,6 @@ class TransactionsResource:
             self._transport,
             "GET /v2/accounts/{account_id}/transactions",
             account_id,
-            expects="transactions",
             params={
                 "start_date": start_date,
                 "end_date": end_date,
@@ -147,7 +146,6 @@ class TransactionsResource:
             self._transport,
             "GET /v2/transactions/{transaction_id}",
             transaction_id,
-            expects="transaction",
             cache_ttl=cache_ttl,
         )
         return Transaction.from_dict(body["transaction"])
@@ -175,7 +173,6 @@ class TransactionsResource:
             self._transport,
             "POST /v2/accounts/{account_id}/transactions/sync",
             account_id,
-            expects="added",
             params={"count": count, "cursor": cursor},
             retry_safe=self._has_own_position(cursor),
             idempotency_key=idempotency_key,
@@ -201,7 +198,6 @@ class TransactionsResource:
         body = call(
             self._transport,
             "POST /v2/transactions/sync",
-            expects="added",
             params={"tesote_account_id": account_id, "count": count, "cursor": cursor},
             retry_safe=self._has_own_position(cursor),
             idempotency_key=idempotency_key,
@@ -250,7 +246,6 @@ class TransactionsResource:
         body = call(
             self._transport,
             "POST /v2/transactions/bulk",
-            expects="results",
             params=to_page(params, _BULK_MAX_PER_PAGE),
             retry_safe=True,  # why: it only reads; POST carries the list of accounts
             idempotency_key=idempotency_key,
@@ -271,10 +266,12 @@ class TransactionsResource:
     ) -> SearchResult:
         """GET /v2/transactions/search -- across every account the API key can read.
 
-        Needs ``q`` or one of the ``filters``: those of :meth:`list_for_account` but
-        ``scope`` and the cursors, which a search does not have and which raise a
-        ``ConfigError``. ``limit`` is another name for ``per_page`` (up to 250). ``offset``
-        is sent as ``page``, so it must be a multiple of ``limit``.
+        Needs ``q``, ``account_id`` or one of the ``filters``: a page, ``start_date`` and
+        ``end_date`` alone are none to the API, which answers with an ``InvalidQueryError``.
+        ``filters`` are those of :meth:`list_for_account` but ``scope`` and the cursors, which
+        a search does not have and which raise a ``ConfigError``. ``limit`` is another name for
+        ``per_page`` (up to 250). ``offset`` is sent as ``page``, so it must be a multiple of
+        ``limit``.
         """
         params: Dict[str, Any] = {
             "q": q,
@@ -291,7 +288,6 @@ class TransactionsResource:
         body = call(
             self._transport,
             "GET /v2/transactions/search",
-            expects="pagination",
             params=to_page(params, _SEARCH_MAX_PER_PAGE),
             cache_ttl=cache_ttl,
         )

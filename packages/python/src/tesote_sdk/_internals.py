@@ -5,7 +5,9 @@ Split out so ``transport.py`` stays focused on the request loop.
 
 from __future__ import annotations
 
+import math
 import random
+import sys
 import time
 from collections import OrderedDict
 from typing import (
@@ -16,6 +18,7 @@ from typing import (
     Mapping,
     Optional,
     Protocol,
+    Sequence,
     Tuple,
     Union,
     runtime_checkable,
@@ -105,8 +108,9 @@ class RetryPolicy:
         self.max_delay = max_delay
 
     def compute_delay(self, attempt: int, retry_after: Optional[float] = None) -> float:
+        """Seconds until the next attempt. ``max_delay`` bounds the backoff only."""
         if retry_after is not None and retry_after > 0:
-            return min(retry_after, self.max_delay)
+            return retry_after
         capped = min(self.max_delay, self.base_delay * (2 ** attempt))
         # why: full jitter [0, capped] -- spreads retries when many clients fail together
         return random.uniform(0.0, capped)
@@ -128,6 +132,33 @@ class RateLimitSnapshot:
         self.reset = reset
 
 
+def missing_key(answer: JsonType, keys: Sequence[str]) -> Optional[str]:
+    """The first of ``keys`` that the answer does not have; see ``Transport.request``."""
+    return next((key for key in keys if not _has_key(answer, key.split("."))), None)
+
+
+def _has_key(value: Any, path: List[str]) -> bool:
+    if not path:
+        return value is not None
+    if not isinstance(value, dict):
+        return False
+    inside, rest = value.get(path[0]), path[1:]
+    if rest and isinstance(inside, list):
+        return all(_has_key(entry, rest) for entry in inside)
+    return _has_key(inside, rest)
+
+
+def parse_seconds(value: Any) -> Optional[int]:
+    """A number of seconds, rounded up; ``None`` for what is no such number."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(seconds) or seconds < 0:
+        return None
+    return math.ceil(min(seconds, sys.maxsize))
+
+
 def redact_bearer(api_key: str) -> str:
     if len(api_key) <= 4:
         return "Bearer ****"
@@ -143,5 +174,7 @@ __all__ = [
     "InMemoryLRUCache",
     "RetryPolicy",
     "RateLimitSnapshot",
+    "missing_key",
+    "parse_seconds",
     "redact_bearer",
 ]

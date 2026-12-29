@@ -44,7 +44,7 @@ public sealed class TransactionsClient
                 .Add("transactions_after_id", transactionsAfterId)
                 .Add("transactions_before_id", transactionsBeforeId),
         };
-        return await operation.ReadAsync<TransactionListResponse>(_transport, "transactions", ct).ConfigureAwait(false);
+        return await operation.ReadAsync<TransactionListResponse>(_transport, ct).ConfigureAwait(false);
     }
 
     /// <summary>Fetch a single transaction by id.</summary>

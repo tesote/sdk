@@ -72,12 +72,24 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(() => resolve(), ms));
 }
 
+/** Milliseconds until the next attempt after an error status. */
+export function retryDelay(err: ApiError, attempt: number, policy: RetryPolicy): number {
+  if (err.retryAfter !== null && err.retryAfter >= 0) return err.retryAfter * 1000;
+  return backoffDelay(attempt, policy);
+}
+
 export function backoffDelay(attempt: number, policy: RetryPolicy): number {
   const base = policy.baseDelay * 2 ** (attempt - 1);
   const capped = Math.min(policy.maxDelay, base);
   // why: full jitter, per AWS architecture blog; spreads thundering herd.
   return Math.floor(Math.random() * capped);
 }
+
+/**
+ * The longest wait, in seconds, that the API may ask for and the client sits out: a window of its
+ * rate limit. After a longer one the error is raised at once, with `retryAfter`.
+ */
+const MAX_RETRY_AFTER = 60;
 
 /**
  * Whether the same request may go out again after an error status.
@@ -89,6 +101,7 @@ export function backoffDelay(attempt: number, policy: RetryPolicy): number {
 export function mayRetryStatus(err: ApiError, policy: RetryPolicy, retrySafe: boolean): boolean {
   if (err instanceof QueryTimeoutError || err instanceof SyncRateLimitExceededError) return false;
   if (err.httpStatus === null || !policy.retryOn.has(err.httpStatus)) return false;
+  if ((err.retryAfter ?? 0) > MAX_RETRY_AFTER) return false;
   return retrySafe || err.httpStatus === 429;
 }
 
@@ -128,6 +141,21 @@ export function safeJsonParse(text: string): unknown {
   } catch {
     return null;
   }
+}
+
+/** The first of `keys` that the answer does not have; see `RequestOptions.requiredKeys`. */
+export function missingKey(answer: unknown, keys: readonly string[]): string | undefined {
+  return keys.find((key) => !hasKey(answer, key.split('.')));
+}
+
+function hasKey(value: unknown, path: readonly string[]): boolean {
+  const [name, ...rest] = path;
+  if (name === undefined) return value !== undefined && value !== null;
+  if (typeof value !== 'object' || value === null) return false;
+  const inside = (value as Record<string, unknown>)[name];
+  return rest.length > 0 && Array.isArray(inside)
+    ? inside.every((entry) => hasKey(entry, rest))
+    : hasKey(inside, rest);
 }
 
 export function bodyShape(body: unknown): string | undefined {

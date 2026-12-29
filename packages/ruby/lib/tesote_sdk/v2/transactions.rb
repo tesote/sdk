@@ -7,6 +7,9 @@ module TesoteSdk
       SHOW_CACHE_TTL = 300
       SEARCH_MAX_PER_PAGE = 250
       BULK_MAX_PER_PAGE = 1000
+      # What a search takes and the API does not count as a filter.
+      NO_FILTER = %i[page per_page limit offset start_date end_date].freeze
+      private_constant :NO_FILTER
 
       def initialize(transport)
         @transport = transport
@@ -18,7 +21,7 @@ module TesoteSdk
 
         merged = opts.key?(:cache) ? opts : opts.merge(cache: { ttl: INDEX_CACHE_TTL })
         body = Operations.call(@transport, 'GET /v2/accounts/{account_id}/transactions', account_id,
-                               expects: 'transactions', params: query, opts: merged)
+                               params: query, opts: merged)
         Models::TransactionList.from_hash(body)
       end
 
@@ -53,7 +56,6 @@ module TesoteSdk
         raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
 
         body = Operations.call(@transport, 'POST /v2/accounts/{account_id}/transactions/sync', account_id,
-                               expects: 'added',
                                params: { count: count, cursor: cursor, **sync_options(options) },
                                opts: sync_opts(cursor, opts))
         Models::SyncResult.from_hash(body)
@@ -65,7 +67,6 @@ module TesoteSdk
         raise Operations.invalid_argument('account_id is required') if account_id.nil? || account_id.to_s.empty?
 
         body = Operations.call(@transport, 'POST /v2/transactions/sync',
-                               expects: 'added',
                                params: { tesote_account_id: account_id, count: count, cursor: cursor,
                                          **sync_options(options) },
                                opts: sync_opts(cursor, opts))
@@ -78,7 +79,7 @@ module TesoteSdk
 
         merged = opts.key?(:cache) ? opts : opts.merge(cache: { ttl: SHOW_CACHE_TTL })
         body = Operations.call(@transport, 'GET /v2/transactions/{transaction_id}', id,
-                               expects: 'transaction', opts: merged)
+                               opts: merged)
         Models::Transaction.from_hash(body['transaction'])
       end
 
@@ -93,20 +94,23 @@ module TesoteSdk
                    start_date: start_date, end_date: end_date }
         # why: it only reads; POST carries the list of accounts
         body = Operations.call(@transport, 'POST /v2/transactions/bulk',
-                               expects: 'results',
                                params: Operations.to_page(params, BULK_MAX_PER_PAGE),
                                opts: { retry_safe: true }.merge(opts))
         Models::BulkResult.from_hash(body)
       end
 
       # GET /v2/transactions/search: across every account the API key can read.
-      # Pass q: or one of the filters of the list as keyword args; a search has no scope and no
-      # cursors. account_id is another name for tesote_account_id, limit for per_page (up to
-      # 250). offset is sent as page, so it must be a multiple of limit.
+      # Pass q:, account_id: or one of the filters of the list as keyword args; a page,
+      # start_date and end_date alone are not enough. A search has no scope and no cursors.
+      # account_id is another name for tesote_account_id, limit for per_page (up to 250).
+      # offset is sent as page, so it must be a multiple of limit.
       # `opts:` is the transport options hash.
       def search(opts: {}, **filters)
         filters = filters.compact
-        raise ArgumentError, 'q or another filter is required' if filters.empty?
+        if filters.reject { |name, value| NO_FILTER.include?(name) || value.to_s.empty? }.empty?
+          raise ArgumentError, 'a search needs q, account_id or a filter; ' \
+                               'to the API a page, start_date and end_date are none'
+        end
 
         account_id = filters.delete(:account_id)
         if account_id && filters.key?(:tesote_account_id)
@@ -115,7 +119,6 @@ module TesoteSdk
 
         filters[:tesote_account_id] = account_id if account_id
         body = Operations.call(@transport, 'GET /v2/transactions/search',
-                               expects: 'pagination',
                                params: Operations.to_page(filters, SEARCH_MAX_PER_PAGE),
                                opts: opts)
         Models::SearchResult.from_hash(body)

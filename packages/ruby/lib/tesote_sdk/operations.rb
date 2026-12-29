@@ -54,18 +54,12 @@ module TesoteSdk
 
     module_function
 
-    # Sends the operation and returns the parsed object, which must have the key `expects`.
+    # Sends the operation and returns the parsed object, which has the keys of Answers::KEYS.
     # `params` go in the query of a GET, in the body of anything else.
-    def call(transport, operation, *ids, expects:, params: {}, opts: {})
+    def call(transport, operation, *ids, params: {}, opts: {})
+      opts = opts.merge(required_keys: Answers::KEYS.fetch(operation))
       verb, path, request = prepare(operation, ids, params, opts)
-      body = transport.request_unversioned(verb, path, **request)
-      return body if body.is_a?(Hash) && !body[expects].nil?
-
-      raise TransportError.new(
-        "#{operation} answered without \"#{expects}\"",
-        error_code: 'INVALID_RESPONSE',
-        request_id: transport.last_request_id
-      )
+      transport.request_unversioned(verb, path, **request)
     end
 
     # .call for a file: returns the Transport::RawResponse.

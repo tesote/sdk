@@ -9,8 +9,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The opt-in cache is separate per API key. Please update if one process uses more than
-  one key.
+- The opt-in cache is separate per credential: the API key, or the `Authorization` in the
+  `extraHeaders` of a request. Please update if one process uses more than one.
 - A search sends the account, `limit` and `offset` as the API reads them. `limit` and
   `offset` name a page, so `offset` is a multiple of `limit`; the same holds for bulk.
   `total` is the total of the search.
@@ -24,9 +24,14 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an earlier page. A sync without a cursor, an account sync and any other mutation are
   sent once. A 429 is repeated for every request.
 - `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
-- A 2xx answer that is not JSON, or that lacks what the call returns, is
-  `TransportException` with the code `INVALID_RESPONSE`, not an empty result.
+- A `Retry-After` of up to 60 seconds is waited for in full. After a longer one the error
+  comes at once, with `retryAfter()`.
+- A mutation that succeeds clears its cached answers, also when its own cannot be read.
+- A 2xx answer that is not JSON, or that lacks a part of what the call returns, is
+  `TransportException` with the code `INVALID_RESPONSE`, not an empty result, and is not
+  cached. In a bulk fetch that holds for every account.
 - `requestTimeout` runs until the last byte of the body.
+- A header in `extraHeaders` replaces the one of the same name that the SDK sets.
 
 ### Changed
 
@@ -46,7 +51,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `InvalidStatusException`, `ForbiddenAccountScopeException`,
   `ForbiddenActionScopeException`, `AccountNotSyncableException` (an
   `UnprocessableContentException`).
-- `Transport.Options.retrySafe`, for requests you send through the transport yourself.
+- `Transport.Options.retrySafe` and `requiredKeys`, for requests you send through the
+  transport yourself.
 
 ### Deprecated
 

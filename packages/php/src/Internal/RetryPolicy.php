@@ -20,6 +20,12 @@ final class RetryPolicy
     private const RETRIABLE_STATUSES = [502, 503, 504];
     /** Sending these again at once cannot succeed. */
     private const FINAL_CODES = ['QUERY_TIMEOUT', 'SYNC_RATE_LIMIT_EXCEEDED'];
+    /**
+     * The longest wait, in seconds, that the API may ask for and the client sits out: a
+     * window of its rate limit. After a longer one the exception comes at once, with
+     * retryAfter.
+     */
+    private const MAX_RETRY_AFTER = 60;
 
     public static function isMutating(string $method): bool
     {
@@ -28,7 +34,7 @@ final class RetryPolicy
 
     public static function shouldRetryAnswer(ApiException $error, bool $retrySafe): bool
     {
-        if (in_array($error->errorCode, self::FINAL_CODES, true)) {
+        if (in_array($error->errorCode, self::FINAL_CODES, true) || $error->retryAfter > self::MAX_RETRY_AFTER) {
             return false;
         }
         // why: a 429 is refused before the API does anything, so any request may go again.

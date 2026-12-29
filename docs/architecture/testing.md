@@ -8,7 +8,8 @@ Where: per-resource files (`ts/test/v2/accounts.test.ts`, `ruby/spec/v2/accounts
 
 Asserts:
 - Request shape (method, path, query, headers, body) for every public method.
-- Response deserialization (typed return shape).
+- Every option of every method under its name on the wire: the test sets them all and expects exactly the names of the operations table.
+- Response deserialization (typed return shape), and an error for an answer that lacks a part.
 - Error mapping (every `error_code` → typed exception, all required fields populated).
 - Transport behavior: retry counts, idempotency-key generation, cache-key generation, rate-limit-header parsing, request-id propagation into errors.
 
@@ -41,8 +42,8 @@ Gating:
 `parity-check` CI job verifies:
 
 - Every method in the method list of `spec/parity.yaml` exists in every language's client.
-- Every operation, parameter name and response field of an SDK is in `spec/*.openapi.yaml`, and the other way round.
-- Every code in `spec/error_codes.txt` maps to a typed exception in every language.
+- Every operation, parameter name and response field of an SDK is in `spec/*.openapi.yaml`, and the other way round, for each route.
+- The dispatcher of every language maps every code in `spec/error_codes.txt` to its typed exception.
 - Public method names follow each language's idiomatic casing but resolve to the same canonical name.
 
 Exceptions are in `spec/parity.yaml`, each with its reason. See [spec/README.md](../../spec/README.md).

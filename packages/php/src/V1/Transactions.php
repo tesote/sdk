@@ -22,7 +22,6 @@ final class Transactions
         return Transaction::fromArray(Operations::call(
             $this->transport,
             'GET /v1/transactions/{transaction_id}',
-            expects: 'transaction',
             ids: [$id],
             opts: ['cacheTtl' => self::SHOW_TTL],
         )['transaction']);

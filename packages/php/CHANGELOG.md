@@ -8,8 +8,8 @@ adheres to semver per [docs/architecture/release.md](../../docs/architecture/rel
 
 ### Fixed
 
-- The opt-in cache is separate per API key. Please update if one process uses more than
-  one key.
+- The opt-in cache is separate per credential: the API key, or the `Authorization` in the
+  `headers` of a request. Please update if one process uses more than one.
 - A search sends the account, `limit` and `offset` as the API reads them. `limit` and
   `offset` name a page, so `offset` is a multiple of `limit`; the same holds for bulk.
   `total` is the total of the search.
@@ -22,10 +22,15 @@ adheres to semver per [docs/architecture/release.md](../../docs/architecture/rel
   cursor of an earlier page. A sync without a cursor, an account sync and any other
   mutation are sent once. A 429 is repeated for every request.
 - `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
-- A 2xx answer that is not JSON, or that lacks what the call returns, is
-  `TransportException` with the code `INVALID_RESPONSE`, not an empty result.
+- A `Retry-After` of up to 60 seconds is waited for in full. After a longer one the error
+  comes at once, with `retryAfter`.
+- A mutation that succeeds clears its cached answers, also when its own cannot be read.
+- A 2xx answer that is not JSON, or that lacks a part of what the call returns, is
+  `TransportException` with the code `INVALID_RESPONSE`, not an empty result, and is not
+  cached. In a bulk fetch that holds for every account.
 - The scores in `performance` are numbers or `null`.
 - A 503 without a code of its own throws `ServiceUnavailableException`.
+- A header in `headers` replaces the one of the same name that the SDK sets.
 
 ### Changed
 
@@ -45,8 +50,8 @@ adheres to semver per [docs/architecture/release.md](../../docs/architecture/rel
   `InvalidStatusException`, `ForbiddenAccountScopeException`,
   `ForbiddenActionScopeException`, `AccountNotSyncableException` (an
   `UnprocessableContentException`).
-- `retrySafe` in the options of `Transport::request`, for requests you send through the
-  transport yourself.
+- `retrySafe` and `requiredKeys` in the options of `Transport::request`, for requests you
+  send through the transport yourself.
 
 ### Deprecated
 

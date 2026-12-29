@@ -15,8 +15,6 @@ import java.util.function.Consumer;
  */
 @SuppressWarnings("deprecation") // why: it keeps the removed clients
 public final class V2Client {
-    static final String VERSION_PATH = "/v2";
-
     private final Transport transport;
     private final StatusClient status;
     private final AccountsClient accounts;

@@ -28,7 +28,6 @@ final class SyncSessions
         $body = Operations::call(
             $this->transport,
             'GET /v2/accounts/{account_id}/sync_sessions',
-            expects: 'sessions',
             ids: [$accountId],
             params: $query,
         );
@@ -44,7 +43,6 @@ final class SyncSessions
         return SyncSession::fromArray(Operations::call(
             $this->transport,
             'GET /v2/accounts/{account_id}/sync_sessions/{session_id}',
-            expects: 'id',
             ids: [$accountId, $sessionId],
         ));
     }

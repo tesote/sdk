@@ -14,11 +14,11 @@ class StatusResource:
         self._transport = transport
 
     def status(self) -> StatusResponse:
-        body = call(self._transport, "GET /v2/status", expects="status")
+        body = call(self._transport, "GET /v2/status")
         return StatusResponse.from_dict(body)
 
     def whoami(self) -> WhoAmI:
-        body = call(self._transport, "GET /v2/whoami", expects="client")
+        body = call(self._transport, "GET /v2/whoami")
         return WhoAmI.from_dict(body)
 
 

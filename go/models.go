@@ -278,7 +278,8 @@ type PaymentMethodListResponse struct {
 	Offset  int             `json:"offset"`
 }
 
-// SyncSession is the v2 sync session resource.
+// SyncSession is the v2 sync session resource. AccountsCount is only sent for a
+// single session; it is 0 in a list.
 type SyncSession struct {
 	ID                 string            `json:"id"`
 	Status             string            `json:"status"`

@@ -91,9 +91,18 @@ contract:
       - reference_code
       - external_service_id
 
+  # Operations that answer with a file: there are no keys that the answer must have.
+  files:
+    GET /v2/accounts/{account_id}/transactions/export: CSV or JSON, returned as it came
+
+  # Error classes with another name than their code gives: Error is a word of its own in some SDKs.
+  other_error_classes:
+    INTERNAL_ERROR: [InternalServerError, InternalErrorException]
+
   # The models. `from` is an operation and the way to the object in its answer; lists are
   # walked through. `classes` are its names in the SDKs (`lang:Name` for one SDK only).
-  # `own` are fields the SDK works out or keeps, `unread` fields it leaves out.
+  # `own` are fields the SDK works out or keeps, `unread` fields it leaves out, `absent` the
+  # fields that one of the operations does not send and another does.
   models:
     - from:
         - GET /status
@@ -143,11 +152,18 @@ contract:
         - GET /v1/accounts/{account_id}/transactions
         - GET /v2/accounts/{account_id}/transactions
       classes: [TransactionList, TransactionListResponse, TransactionsPage]
+      absent:
+        GET /v1/accounts/{account_id}/transactions: [total_capped]
     - from:
         - GET /v1/accounts/{account_id}/transactions pagination
         - GET /v2/accounts/{account_id}/transactions pagination
         - POST /v2/transactions/bulk results pagination
       classes: [CursorInfo, CursorPagination, 'ruby:Pagination']
+      absent:
+        GET /v1/accounts/{account_id}/transactions pagination: [current_page, total_pages, total_count]
+        GET /v2/accounts/{account_id}/transactions pagination: [current_page, total_pages, total_count]
+        # The SDKs work out has_more: the page is full.
+        POST /v2/transactions/bulk results pagination: [has_more, after_id, before_id]
       unread: { 'ts:current_page': BulkResult takes them from PageBasedPagination, 'ts:total_pages': the same, 'ts:total_count': the same }
     - from:
         - GET /v1/transactions/{transaction_id} transaction
@@ -157,11 +173,16 @@ contract:
         - POST /v2/transactions/bulk results transactions
         - GET /v2/transactions/search transactions
       classes: [Transaction]
+      absent:
+        GET /v1/accounts/{account_id}/transactions transactions: [transaction_categories, counterparty]
     - from:
         - GET /v1/transactions/{transaction_id} transaction data
         - GET /v2/transactions/{transaction_id} transaction data
         - GET /v1/accounts/{account_id}/transactions transactions data
       classes: [TransactionData]
+      absent:
+        GET /v1/transactions/{transaction_id} transaction data: [running_balance_cents]
+        GET /v1/accounts/{account_id}/transactions transactions data: [running_balance_cents]
     - from:
         - GET /v1/transactions/{transaction_id} transaction transaction_categories
         - GET /v2/transactions/{transaction_id} transaction transaction_categories
@@ -214,6 +235,8 @@ contract:
         - GET /v2/accounts/{account_id}/sync_sessions sessions
         - GET /v2/accounts/{account_id}/sync_sessions/{session_id}
       classes: [SyncSession]
+      absent:
+        GET /v2/accounts/{account_id}/sync_sessions sessions: [accounts_count]
     - from:
         - GET /v2/accounts/{account_id}/sync_sessions/{session_id} error
       classes: [SyncError, SyncSession.error, SyncSessionError]

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, type TesoteError, TransportError, V1Client, V2Client } from '../src/index.js';
+import {
+  ConfigError,
+  ServiceUnavailableError,
+  type TesoteError,
+  TransportError,
+  V1Client,
+  V2Client,
+} from '../src/index.js';
 import {
   callAt,
   type FetchCall,
@@ -175,7 +182,8 @@ describe('transactions.bulk', () => {
 describe('transactions.sync', () => {
   it.each([undefined, null, '', 'now'])('is sent once with cursor %j', async (cursor) => {
     const { client, calls } = v2(jsonResponse(503, {}), jsonResponse(200, emptySync));
-    await failure(client.transactions.sync('a1', { cursor }));
+    const err = await failure(client.transactions.sync('a1', { cursor }));
+    expect(err).toBeInstanceOf(ServiceUnavailableError);
     expect(calls).toHaveLength(1);
   });
 

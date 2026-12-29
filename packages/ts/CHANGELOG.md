@@ -23,14 +23,19 @@ adheres to semver.
   earlier page. A sync without a cursor, an account sync and any other mutation are sent
   once. A 429 is repeated for every request.
 - `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
-- A 2xx answer that is not JSON, or that lacks what the call returns, is
-  `TransportError` with the code `INVALID_RESPONSE`, not an empty result.
+- A `Retry-After` of up to 60 seconds is waited for in full. After a longer one the error
+  comes at once, with `retryAfter`.
+- A mutation that succeeds clears its cached answers, also when its own cannot be read.
+- A 2xx answer that is not JSON, or that lacks a part of what the call returns, is
+  `TransportError` with the code `INVALID_RESPONSE`, not an empty result, and is not
+  cached. In a bulk fetch that holds for every account.
 - The timeout runs until the last byte of the body.
-- The scores in `performance` are numbers or `null`.
 - `transactions.export` returns the file as the API sent it.
 
 ### Changed
 
+- **Type change:** `complexity_score`, `sync_speed_score` and `total_duration` in
+  `performance` are `number | null`; the API sends null until it has measured them.
 - An argument the API would ignore raises `ConfigError` before anything is sent: scope
   and cursors in a search; scope, pages and cursors in an export;
   `include_running_balance` in a sync, which a setting of the workspace decides.
@@ -46,8 +51,8 @@ adheres to semver.
 - Errors `QueryTimeoutError` (a `ServiceUnavailableError`), `InvalidStatusError`,
   `ForbiddenAccountScopeError`, `ForbiddenActionScopeError`, `AccountNotSyncableError`
   (an `UnprocessableContentError`).
-- `retrySafe` in the request options of the transport, for requests you send through the
-  transport yourself.
+- `retrySafe` and `requiredKeys` in the request options of the transport, for requests you
+  send through the transport yourself.
 
 ### Deprecated
 

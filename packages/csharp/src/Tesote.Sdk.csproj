@@ -37,4 +37,7 @@
     <None Include="..\LICENSE" Pack="true" PackagePath="\" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tesote.Sdk.Tests" />
+  </ItemGroup>
 </Project>

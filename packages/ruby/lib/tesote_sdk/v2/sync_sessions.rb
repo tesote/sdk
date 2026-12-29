@@ -14,7 +14,7 @@ module TesoteSdk
         raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
 
         body = Operations.call(@transport, 'GET /v2/accounts/{account_id}/sync_sessions', account_id,
-                               expects: 'sessions', params: query, opts: opts)
+                               params: query, opts: opts)
         sessions = Models::SyncSession.from_array(body['sessions'])
         page = query.compact.transform_keys(&:to_sym)
         limit = [page.fetch(:limit, DEFAULT_LIMIT).to_i, MAX_LIMIT].min
@@ -43,7 +43,7 @@ module TesoteSdk
         raise ArgumentError, 'session_id is required' if session_id.nil? || session_id.to_s.empty?
 
         body = Operations.call(@transport, 'GET /v2/accounts/{account_id}/sync_sessions/{session_id}',
-                               account_id, session_id, expects: 'id', opts: opts)
+                               account_id, session_id, opts: opts)
         Models::SyncSession.from_hash(body)
       end
     end

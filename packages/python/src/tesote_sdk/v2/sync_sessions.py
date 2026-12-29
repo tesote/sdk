@@ -32,7 +32,6 @@ class SyncSessionsResource:
             self._transport,
             "GET /v2/accounts/{account_id}/sync_sessions",
             account_id,
-            expects="sessions",
             params={"limit": limit, "offset": offset, "status": status},
             cache_ttl=cache_ttl,
         )
@@ -72,7 +71,6 @@ class SyncSessionsResource:
             "GET /v2/accounts/{account_id}/sync_sessions/{session_id}",
             account_id,
             session_id,
-            expects="id",
             cache_ttl=cache_ttl,
         )
         return SyncSession.from_dict(body)

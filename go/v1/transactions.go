@@ -40,9 +40,8 @@ func (o TransactionsListOptions) params() api.Params {
 func (s *TransactionsService) ListForAccount(ctx context.Context, accountID string, opts TransactionsListOptions) (*tesote.TransactionListResponse, error) {
 	out := &tesote.TransactionListResponse{}
 	_, err := api.Call(ctx, s.client, "GET /v1/accounts/{account_id}/transactions", api.Options{
-		Params:  opts.params(),
-		Expects: "transactions",
-		Out:     out,
+		Params: opts.params(),
+		Out:    out,
 	}, accountID)
 	if err != nil {
 		return nil, err
@@ -56,7 +55,6 @@ func (s *TransactionsService) Get(ctx context.Context, id string) (*tesote.Trans
 		Transaction *tesote.Transaction `json:"transaction"`
 	}
 	_, err := api.Call(ctx, s.client, "GET /v1/transactions/{transaction_id}", api.Options{
-		Expects:  "transaction",
 		Out:      &out,
 		CacheTTL: 5 * time.Minute,
 	}, id)

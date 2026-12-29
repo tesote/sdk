@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -15,9 +14,9 @@ import (
 	tesote "github.com/tesote/sdk/go"
 )
 
-// operations is compared by bin/check_parity.py with the API description in
+// Operations is compared by bin/check_parity.py with the API description in
 // spec/. Call sends nothing that is not in it.
-var operations = map[string][]string{
+var Operations = map[string][]string{
 	"GET /status":                   {},
 	"GET /whoami":                   {},
 	"GET /v1/accounts":              {"page", "per_page", "sort", "include"},
@@ -76,12 +75,21 @@ func (p Params) Number(name string, value int) {
 	}
 }
 
+// HasOtherThan reports whether a parameter that is not in names is set.
+func (p Params) HasOtherThan(names ...string) bool {
+	for name := range p {
+		if !has(names, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // Options tunes one call.
 type Options struct {
 	// Params go in the query of a GET, in the body of anything else.
 	Params Params
-	// Expects is the key a JSON answer must have; Out is decoded from the answer.
-	Expects        string
+	// Out is decoded from a JSON answer.
 	Out            any
 	CacheTTL       time.Duration
 	RetrySafe      bool
@@ -95,7 +103,7 @@ var placeholder = regexp.MustCompile(`\{\w+\}`)
 func Call(ctx context.Context, client *tesote.Client, operation string, opts Options, ids ...string) (*tesote.Response, error) {
 	method, path, _ := strings.Cut(operation, " ")
 	for name := range opts.Params {
-		if !has(operations[operation], name) {
+		if !has(Operations[operation], name) {
 			return nil, &tesote.ConfigError{Field: name, Message: operation + " has no such parameter; the API would ignore it"}
 		}
 	}
@@ -112,6 +120,7 @@ func Call(ctx context.Context, client *tesote.Client, operation string, opts Opt
 		CacheTTL:       opts.CacheTTL,
 		RetrySafe:      opts.RetrySafe,
 		IdempotencyKey: opts.IdempotencyKey,
+		RequiredKeys:   answers[operation],
 	}
 	if method == http.MethodGet {
 		request.Query = make(map[string]string, len(opts.Params))
@@ -123,31 +132,7 @@ func Call(ctx context.Context, client *tesote.Client, operation string, opts Opt
 	} else {
 		request.Body = Params{}
 	}
-	resp, err := client.Do(ctx, method, path, request)
-	if err != nil {
-		return nil, err
-	}
-	if opts.Expects != "" {
-		return resp, expect(operation, resp, opts.Expects)
-	}
-	return resp, nil
-}
-
-// expect refuses an answer without its key: decoded, it would look empty.
-func expect(operation string, resp *tesote.Response, key string) error {
-	var answer map[string]json.RawMessage
-	err := json.Unmarshal(resp.Body, &answer)
-	if value, ok := answer[key]; err == nil && ok && string(value) != "null" {
-		return nil
-	}
-	return &tesote.APIError{
-		ErrorCode:    "DECODE_ERROR",
-		Message:      fmt.Sprintf("%s answered without %q", operation, key),
-		HTTPStatus:   resp.Status,
-		RequestID:    resp.RequestID,
-		ResponseBody: string(resp.Body),
-		Attempts:     resp.Attempts,
-	}
+	return client.Do(ctx, method, path, request)
 }
 
 const defaultPerPage = 50

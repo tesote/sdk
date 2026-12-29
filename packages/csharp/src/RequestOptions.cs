@@ -33,8 +33,15 @@ public sealed class RequestOptions
     /// <summary>Opt-in TTL for the response cache. Null disables caching.</summary>
     public TimeSpan? CacheTtl { get; set; }
 
-    /// <summary>Optional extra headers merged into the request.</summary>
+    /// <summary>Optional extra headers; one replaces the header of the same name that the SDK sets.</summary>
     public IReadOnlyDictionary<string, string>? ExtraHeaders { get; set; }
+
+    /// <summary>
+    /// Keys a JSON answer must have, and not as null; an answer without one throws a
+    /// <see cref="Errors.TransportException"/> and is not cached. <c>results.account_id</c> is the key
+    /// account_id of results, or of every entry when results is a list.
+    /// </summary>
+    public IReadOnlyList<string> RequiredKeys { get; set; } = [];
 
     /// <summary>Convenience factory for a GET request to the given path.</summary>
     public static RequestOptions Get(string path)

@@ -34,7 +34,6 @@ final class Accounts
         return AccountList::fromArray(Operations::call(
             $this->transport,
             'GET /v1/accounts',
-            expects: 'accounts',
             params: $query,
             opts: ['cacheTtl' => self::LIST_TTL],
         ));
@@ -45,7 +44,6 @@ final class Accounts
         return Account::fromArray(Operations::call(
             $this->transport,
             'GET /v1/accounts/{account_id}',
-            expects: 'account',
             ids: [$id],
             opts: ['cacheTtl' => self::SHOW_TTL],
         )['account']);
@@ -71,7 +69,6 @@ final class Accounts
         return TransactionList::fromArray(Operations::call(
             $this->transport,
             'GET /v1/accounts/{account_id}/transactions',
-            expects: 'transactions',
             ids: [$accountId],
             params: $query,
             opts: ['cacheTtl' => self::TXN_TTL],

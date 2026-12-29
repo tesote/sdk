@@ -33,7 +33,7 @@ public sealed class SyncSessionsClient
         {
             Params = new Params().Add("limit", limit).Add("offset", offset).Add("status", status),
         };
-        var page = await operation.ReadAsync<SyncSessionListResponse>(_transport, "sessions", ct).ConfigureAwait(false);
+        var page = await operation.ReadAsync<SyncSessionListResponse>(_transport, ct).ConfigureAwait(false);
         var size = Math.Min(limit ?? DefaultLimit, MaxLimit);
         return page with { Limit = size, Offset = offset ?? 0, HasMore = page.SyncSessions.Count >= size };
     }
@@ -44,6 +44,6 @@ public sealed class SyncSessionsClient
         ArgumentException.ThrowIfNullOrEmpty(accountId);
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
         return await new Operation("GET /v2/accounts/{account_id}/sync_sessions/{session_id}", accountId, sessionId)
-            .ReadAsync<SyncSession>(_transport, "id", ct).ConfigureAwait(false);
+            .ReadAsync<SyncSession>(_transport, ct).ConfigureAwait(false);
     }
 }

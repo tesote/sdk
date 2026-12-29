@@ -2,17 +2,20 @@ package tesote
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // envelope mirrors the API error envelope shape.
 type envelope struct {
-	Error      string `json:"error"`
-	ErrorCode  string `json:"error_code"`
-	ErrorID    string `json:"error_id"`
-	RetryAfter int    `json:"retry_after"`
+	Error      string      `json:"error"`
+	ErrorCode  string      `json:"error_code"`
+	ErrorID    string      `json:"error_id"`
+	RetryAfter json.Number `json:"retry_after"`
 }
 
 // MapAPIError dispatches a non-2xx response into the narrowest typed error.
@@ -25,11 +28,9 @@ func MapAPIError(resp *http.Response, body []byte, summary RequestSummary) error
 	}
 
 	requestID := resp.Header.Get("X-Request-Id")
-	retryAfter := env.RetryAfter
-	if hdr := resp.Header.Get("Retry-After"); hdr != "" {
-		if n, err := strconv.Atoi(hdr); err == nil {
-			retryAfter = n
-		}
+	retryAfter := seconds(resp.Header.Get("Retry-After"))
+	if retryAfter == 0 {
+		retryAfter = seconds(env.RetryAfter.String())
 	}
 
 	message := env.Error
@@ -144,6 +145,16 @@ func wrapTyped(base *APIError) error {
 		return &ServiceUnavailableError{APIError: base}
 	}
 	return base
+}
+
+// seconds reads a number of seconds, rounded up. It is 0 for text that is not a
+// positive number, and the largest int32 for one that is larger.
+func seconds(text string) int {
+	n, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+	if (err != nil && !errors.Is(err, strconv.ErrRange)) || !(n > 0) {
+		return 0
+	}
+	return int(math.Min(math.Ceil(n), math.MaxInt32))
 }
 
 func fallbackCode(status int) string {

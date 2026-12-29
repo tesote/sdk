@@ -77,11 +77,11 @@ class ApiException extends TesoteException
      */
     private static function pickRetryAfter(array $envelope, array $headers): ?int
     {
-        if (isset($headers['retry-after']) && is_numeric($headers['retry-after'])) {
-            return (int) $headers['retry-after'];
-        }
-        if (isset($envelope['retry_after']) && is_numeric($envelope['retry_after'])) {
-            return (int) $envelope['retry_after'];
+        foreach ([$headers['retry-after'] ?? null, $envelope['retry_after'] ?? null] as $seconds) {
+            if (is_numeric($seconds) && $seconds >= 0) {
+                // why: a number that is larger than any int would wrap around when cast.
+                return (int) min(ceil((float) $seconds), 2 ** 31 - 1);
+            }
         }
         return null;
     }

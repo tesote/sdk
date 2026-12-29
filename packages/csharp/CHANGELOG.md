@@ -8,8 +8,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The opt-in cache is separate per API key. Please update if one process uses more than
-  one key.
+- The opt-in cache is separate per credential: the API key, or the `Authorization` in the
+  `ExtraHeaders` of a request. Please update if one process uses more than one.
 - A search sends the account, `limit` and `offset` as the API reads them. `limit` and
   `offset` name a page, so `offset` is a multiple of `limit`; the same holds for bulk.
   `total` is the total of the search.
@@ -23,15 +23,22 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of an earlier page. A sync without a cursor, an account sync and any other mutation
   are sent once. A 429 is repeated for every request.
 - `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
-- A 2xx answer that is not JSON, or that lacks what the call returns, is
-  `TransportException` with the code `INVALID_RESPONSE`, not an empty result.
+- A `Retry-After` of up to 60 seconds is waited for in full. After a longer one the error
+  comes at once, with `RetryAfter`.
+- A mutation that succeeds clears its cached answers, also when its own cannot be read.
+- A 2xx answer that is not JSON, or that lacks a part of what the call returns, is
+  `TransportException` with the code `INVALID_RESPONSE`, not an empty result, and is not
+  cached. In a bulk fetch that holds for every account.
 - `RequestTimeout` runs until the last byte of the body.
-- The numbers in `SyncSessionPerformance` are `double?`: the API sends null until they
-  are measured.
 - Every mutation has a `Content-Type`, also without a body.
+- A header in `ExtraHeaders` replaces the one of the same name that the SDK sets.
+- `Transactions.SearchAsync` takes an `accountId` alone. A page, `StartDate` and `EndDate`
+  are no filter to the API; alone they throw `ArgumentException`.
 
 ### Changed
 
+- **Type change:** the numbers in `SyncSessionPerformance` are `double?`, null until the API
+  has measured them; before, a session with a `performance` could not be read.
 - An argument the API would ignore throws `ConfigException` before anything is sent:
   scope and cursors in a search; scope, pages and cursors in an export;
   `IncludeRunningBalance = true` in a sync, which a setting of the workspace decides.
@@ -49,7 +56,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `InvalidStatusException`, `ForbiddenAccountScopeException`,
   `ForbiddenActionScopeException`, `AccountNotSyncableException` (an
   `UnprocessableContentException`).
-- `RequestOptions.RetrySafe`, for requests you send through the transport yourself.
+- `RequestOptions.RetrySafe` and `RequiredKeys`, for requests you send through the transport
+  yourself.
 
 ### Deprecated
 

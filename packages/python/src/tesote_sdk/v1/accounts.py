@@ -28,7 +28,6 @@ class AccountsResource:
         body = call(
             self._transport,
             "GET /v1/accounts",
-            expects="accounts",
             params={
                 "page": page,
                 "per_page": per_page,
@@ -45,7 +44,6 @@ class AccountsResource:
             self._transport,
             "GET /v1/accounts/{account_id}",
             account_id,
-            expects="account",
             cache_ttl=cache_ttl,
         )
         return Account.from_dict(body["account"])

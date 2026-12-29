@@ -27,7 +27,6 @@ class AccountsResource:
         body = call(
             self._transport,
             "GET /v2/accounts",
-            expects="accounts",
             params={
                 "page": page,
                 "per_page": per_page,
@@ -43,7 +42,6 @@ class AccountsResource:
             self._transport,
             "GET /v2/accounts/{account_id}",
             account_id,
-            expects="account",
             cache_ttl=cache_ttl,
         )
         return Account.from_dict(body["account"])
@@ -62,7 +60,6 @@ class AccountsResource:
             self._transport,
             "POST /v2/accounts/{account_id}/sync",
             account_id,
-            expects="sync_session_id",
             idempotency_key=idempotency_key,
         )
         return AccountSyncStarted.from_dict(body)

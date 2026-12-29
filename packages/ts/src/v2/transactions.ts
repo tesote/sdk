@@ -79,8 +79,9 @@ export interface BulkRequest {
 }
 
 /**
- * `q` or one of the filters is needed. A search has no cursors and no `scope`: those raise a
- * ConfigError.
+ * `q`, an account or one of the filters is needed: a page, `start_date` and `end_date` alone are
+ * none to the API, which answers with an InvalidQueryError. A search has no cursors and no
+ * `scope`: those raise a ConfigError.
  */
 export interface SearchParams extends V2TransactionListParams {
   tesote_account_id?: string;
@@ -118,7 +119,7 @@ export class V2TransactionsClient {
     const res = await call<TransactionListResponse>(
       this.transport,
       'GET /v2/accounts/{accountId}/transactions',
-      { ids: [accountId], params, expects: 'transactions', cacheTtl: 60 },
+      { ids: [accountId], params, cacheTtl: 60 },
     );
     return res.data;
   }
@@ -139,7 +140,7 @@ export class V2TransactionsClient {
     const res = await call<{ transaction: Transaction }>(
       this.transport,
       'GET /v2/transactions/{transactionId}',
-      { ids: [id], expects: 'transaction', cacheTtl: 300 },
+      { ids: [id], cacheTtl: 300 },
     );
     return res.data.transaction;
   }
@@ -203,7 +204,7 @@ export class V2TransactionsClient {
       this.transport,
       'POST /v2/transactions/bulk',
       // why: it only reads, POST carries the list of accounts.
-      { params: toPage(body, BULK_MAX_PER_PAGE), expects: 'results', retrySafe: true, ...opts },
+      { params: toPage(body, BULK_MAX_PER_PAGE), retrySafe: true, ...opts },
     );
     const results = res.data.results.map((result) => ({
       ...result,
@@ -231,7 +232,6 @@ export class V2TransactionsClient {
           ...toPage(rest, SEARCH_MAX_PER_PAGE),
           tesote_account_id: rest.tesote_account_id ?? account_id,
         },
-        expects: 'pagination',
       },
     );
     return { ...res.data, total: res.data.pagination.total_count };
@@ -248,7 +248,6 @@ function syncCall(body: SyncRequestOptions, account: object = {}): CallOptions {
   const cursor = rest.cursor?.trim() ?? '';
   return {
     params: { ...account, ...rest },
-    expects: 'added',
     retrySafe: cursor !== '' && cursor !== 'now',
   };
 }

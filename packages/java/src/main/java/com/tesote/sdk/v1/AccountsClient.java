@@ -31,7 +31,7 @@ public final class AccountsClient {
                         .put("include", params.include)
                         .put("sort", params.sort))
                 .cacheTtl(LIST_CACHE)
-                .read(transport, "accounts", AccountsPage.class);
+                .read(transport, AccountsPage.class);
     }
 
     public Account get(String id) {

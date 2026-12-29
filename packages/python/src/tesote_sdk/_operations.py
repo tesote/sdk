@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, cast
 from urllib.parse import quote
 
-from .errors import ConfigError, TransportError
+from ._answers import ANSWERS
+from .errors import ConfigError
 from .transport import Response, Transport
 
 OPERATIONS: Dict[str, List[str]] = {
@@ -138,6 +139,7 @@ def send(
         cache_ttl=cache_ttl,
         retry_safe=retry_safe,
         idempotency_key=idempotency_key,
+        required_keys=ANSWERS.get(operation, ()),
     )
 
 
@@ -145,13 +147,12 @@ def call(
     transport: Transport,
     operation: str,
     *ids: str,
-    expects: str,
     params: Optional[Mapping[str, Any]] = None,
     cache_ttl: Optional[float] = None,
     retry_safe: Optional[bool] = None,
     idempotency_key: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """:func:`send`, and return the JSON object, which must have the key ``expects``."""
+    """:func:`send`, and return the JSON object."""
     response = send(
         transport,
         operation,
@@ -161,15 +162,8 @@ def call(
         retry_safe=retry_safe,
         idempotency_key=idempotency_key,
     )
-    body = response.json
-    if not isinstance(body, dict) or body.get(expects) is None:
-        raise TransportError(
-            f'{operation} answered {response.status} without "{expects}"',
-            error_code="INVALID_RESPONSE",
-            http_status=response.status,
-            request_id=response.request_id,
-        )
-    return body
+    # why: the transport returns no answer without its keys, and only an object has keys
+    return cast(Dict[str, Any], response.json)
 
 
 def _query_value(value: Any) -> Any:

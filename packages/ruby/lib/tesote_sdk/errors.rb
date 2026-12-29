@@ -74,8 +74,7 @@ module TesoteSdk
 
     # why: single dispatcher used by Transport — keeps mapping logic out of caller paths.
     def self.from_response(response, body, request_summary, attempts: 1)
-      parsed = parse_body(body)
-      envelope = parsed.is_a?(Hash) ? parsed : {}
+      envelope = envelope(body)
       error_code = envelope['error_code']
       message = envelope['error'] || synthesize_message(response)
       error_id = envelope['error_id']
@@ -104,6 +103,12 @@ module TesoteSdk
       ApiError
     end
 
+    # The error the API describes in its answer; empty when there is none, as from a proxy.
+    def self.envelope(body)
+      parsed = parse_body(body)
+      parsed.is_a?(Hash) ? parsed : {}
+    end
+
     def self.parse_body(body)
       return nil if body.nil? || body.empty?
 
@@ -117,13 +122,17 @@ module TesoteSdk
     end
 
     def self.parse_retry_after(response, envelope_value)
-      header = response['retry-after'] || response['Retry-After']
-      return Integer(header) if header && header.match?(/\A\d+\z/)
-      return Integer(envelope_value) if envelope_value.is_a?(Integer)
-      return Integer(envelope_value) if envelope_value.is_a?(String) && envelope_value.match?(/\A\d+\z/)
-
-      nil
+      whole_seconds(response['retry-after']) || whole_seconds(envelope_value)
     end
+
+    # A number of seconds, rounded up; nil for what is no such number.
+    def self.whole_seconds(value)
+      seconds = Float(value, exception: false)
+      return if seconds.nil? || seconds.nan? || seconds.negative?
+
+      seconds.infinite? ? Float::MAX.to_i : seconds.ceil
+    end
+    private_class_method :whole_seconds
   end
 
   # 401

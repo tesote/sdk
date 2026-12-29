@@ -29,7 +29,7 @@ final class BackoffStrategy
     public function delayMs(int $attempt, ?int $retryAfterSeconds): int
     {
         if ($retryAfterSeconds !== null) {
-            return min($this->maxDelayMs, $retryAfterSeconds * 1000);
+            return $retryAfterSeconds * 1000;
         }
         $expo = $this->baseDelayMs * (2 ** ($attempt - 1));
         $capped = min($this->maxDelayMs, $expo);

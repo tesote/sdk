@@ -32,7 +32,7 @@ public final class SyncSessionsClient {
                         .put("limit", params.limit)
                         .put("offset", params.offset)
                         .put("status", params.status))
-                .read(transport, "sessions", SyncSessionsPage.class);
+                .read(transport, SyncSessionsPage.class);
         int limit = params.limit == null ? DEFAULT_LIMIT : Math.min(params.limit, MAX_LIMIT);
         return new SyncSessionsPage(page.syncSessions(), limit, params.offset == null ? 0 : params.offset,
                 page.syncSessions().size() >= limit, page.total());
@@ -42,7 +42,7 @@ public final class SyncSessionsClient {
         Objects.requireNonNull(accountId, "accountId");
         Objects.requireNonNull(sessionId, "sessionId");
         return Operation.of("GET /v2/accounts/{account_id}/sync_sessions/{session_id}", accountId, sessionId)
-                .read(transport, "id", SyncSession.class);
+                .read(transport, SyncSession.class);
     }
 
     public static final class ListParams {

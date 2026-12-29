@@ -25,7 +25,7 @@ export class V1TransactionsClient {
     const res = await call<TransactionListResponse>(
       this.transport,
       'GET /v1/accounts/{accountId}/transactions',
-      { ids: [accountId], params, expects: 'transactions' },
+      { ids: [accountId], params },
     );
     return res.data;
   }
@@ -45,7 +45,7 @@ export class V1TransactionsClient {
     const res = await call<{ transaction: Transaction }>(
       this.transport,
       'GET /v1/transactions/{transactionId}',
-      { ids: [id], expects: 'transaction', cacheTtl: 300 },
+      { ids: [id], cacheTtl: 300 },
     );
     return res.data.transaction;
   }

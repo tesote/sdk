@@ -32,7 +32,7 @@ public final class AccountsClient {
                         .put("include", params.include)
                         .put("sort", params.sort))
                 .cacheTtl(LIST_CACHE)
-                .read(transport, "accounts", AccountsPage.class);
+                .read(transport, AccountsPage.class);
     }
 
     public Account get(String id) {
@@ -52,7 +52,7 @@ public final class AccountsClient {
         Objects.requireNonNull(id, "id");
         return Operation.of("POST /v2/accounts/{account_id}/sync", id)
                 .idempotencyKey(idempotencyKey)
-                .read(transport, "sync_session_id", AccountSyncResponse.class);
+                .read(transport, AccountSyncResponse.class);
     }
 
     public AccountSyncResponse sync(String id) { return sync(id, null); }

@@ -3,8 +3,6 @@ package tesote
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +18,8 @@ import (
 const DefaultBaseURL = "https://equipo.tesote.com/api"
 
 // DefaultTimeout bounds one attempt, the reading of the body included, when the
-// context has no deadline and Options.HTTPClient is nil.
+// context has no deadline. It applies to the SDK's own HTTP client only: a client
+// given as Options.HTTPClient keeps its own Timeout, which by default is none.
 const DefaultTimeout = 30 * time.Second
 
 // Client is the single HTTP-touching component of the SDK. It is safe for
@@ -32,15 +31,12 @@ type Client struct {
 	httpClient *http.Client
 	// ownsHTTPClient is false when the caller brought the client, and its timeout.
 	ownsHTTPClient bool
-	// cacheScope tells the answers of one API key from those of another in a
-	// shared CacheBackend, without storing a key.
-	cacheScope string
-	retry      RetryPolicy
-	cache      CacheBackend
-	logger     Logger
-	now        func() time.Time
-	rand63     func() uint64
-	sleep      func(context.Context, time.Duration) error
+	retry          RetryPolicy
+	cache          CacheBackend
+	logger         Logger
+	now            func() time.Time
+	rand63         func() uint64
+	sleep          func(context.Context, time.Duration) error
 
 	mu            sync.RWMutex
 	lastRateLimit RateLimit
@@ -78,14 +74,12 @@ func NewClient(opts Options) (*Client, error) {
 	if sleeper == nil {
 		sleeper = ctxSleep
 	}
-	scope := sha256.Sum256([]byte(opts.APIKey))
 	return &Client{
 		apiKey:         opts.APIKey,
 		baseURL:        base,
 		userAgent:      ua,
 		httpClient:     hc,
 		ownsHTTPClient: opts.HTTPClient == nil,
-		cacheScope:     hex.EncodeToString(scope[:]),
 		retry:          opts.RetryPolicy.normalized(),
 		cache:          opts.Cache,
 		logger:         opts.Logger,
@@ -146,18 +140,31 @@ func (c *Client) Do(ctx context.Context, method, path string, opts RequestOption
 		return nil, err
 	}
 
-	call := &exchange{method: method, url: fullURL, headers: opts.ExtraHeaders}
-	call.summary = RequestSummary{
-		Method:        method,
-		Path:          path,
-		Query:         opts.Query,
-		Authorization: RedactBearer(c.apiKey),
+	_, mutating := mutatingMethods[method]
+	idempotencyKey := opts.IdempotencyKey
+	if mutating && idempotencyKey == "" {
+		idempotencyKey, err = c.newIdempotencyKey()
+		if err != nil {
+			return nil, err
+		}
+	}
+	call := &exchange{
+		method:    method,
+		url:       fullURL,
+		headers:   c.headers(mutating, idempotencyKey, opts.ExtraHeaders),
+		mayRepeat: !mutating || opts.RetrySafe,
+		summary: RequestSummary{
+			Method:        method,
+			Path:          path,
+			Query:         opts.Query,
+			Authorization: RedactBearer(c.apiKey),
+		},
 	}
 
-	cacheKey := ""
+	key := ""
 	if opts.CacheTTL > 0 && method == http.MethodGet && c.cache != nil {
-		cacheKey = c.cacheKey(method, fullURL)
-		if cached, ok := c.cache.Get(cacheKey); ok {
+		key = cacheKey(method, fullURL, call.headers)
+		if cached, ok := c.cache.Get(key); ok {
 			hit := &Response{
 				Status:    cached.Status,
 				Header:    cached.Header.Clone(),
@@ -165,36 +172,35 @@ func (c *Client) Do(ctx context.Context, method, path string, opts RequestOption
 				RequestID: cached.RequestID,
 				Attempts:  1,
 			}
-			return hit, decode(hit, opts.Out, call.summary)
+			// why: an entry stored by a call that required fewer keys is no answer to this one
+			if readAnswer(hit, opts, call.summary) == nil {
+				return hit, nil
+			}
 		}
 	}
 
-	if opts.Body != nil {
-		call.body, err = json.Marshal(opts.Body)
+	body := opts.Body
+	if body == nil && !call.mayRepeat {
+		// why: net/http repeats a request without a body by itself, see sendOnce
+		body = struct{}{}
+	}
+	if body != nil {
+		call.body, err = json.Marshal(body)
 		if err != nil {
 			return nil, &ConfigError{Field: "Body", Message: "cannot marshal: " + err.Error()}
 		}
 		call.summary.BodyShape = fmt.Sprintf("json/%dB", len(call.body))
 	}
 
-	_, mutating := mutatingMethods[method]
-	call.idempotencyKey = opts.IdempotencyKey
-	if mutating && call.idempotencyKey == "" {
-		call.idempotencyKey, err = c.newIdempotencyKey()
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	resp, err := c.sendWithRetries(ctx, call, !mutating || opts.RetrySafe)
+	resp, err := c.sendWithRetries(ctx, call)
 	if err != nil {
 		return nil, err
 	}
-	if err := decode(resp, opts.Out, call.summary); err != nil {
+	if err := readAnswer(resp, opts, call.summary); err != nil {
 		return nil, err
 	}
-	if cacheKey != "" {
-		c.cache.Set(cacheKey, CachedResponse{
+	if key != "" {
+		c.cache.Set(key, CachedResponse{
 			Status:    resp.Status,
 			Header:    resp.Header.Clone(),
 			Body:      append([]byte(nil), resp.Body...),
@@ -207,20 +213,20 @@ func (c *Client) Do(ctx context.Context, method, path string, opts RequestOption
 
 // exchange is one request as it goes over the wire, the same on every attempt.
 type exchange struct {
-	method, url    string
-	headers        map[string]string
-	body           []byte
-	idempotencyKey string
-	summary        RequestSummary
+	method, url string
+	headers     http.Header
+	body        []byte
+	mayRepeat   bool // sending it twice changes nothing on the server
+	summary     RequestSummary
 }
 
-func (c *Client) sendWithRetries(ctx context.Context, call *exchange, mayRepeat bool) (*Response, error) {
+func (c *Client) sendWithRetries(ctx context.Context, call *exchange) (*Response, error) {
 	for attempt := 1; ; attempt++ {
 		resp, err := c.sendOnce(ctx, call, attempt)
 		if err == nil {
 			return resp, nil
 		}
-		if attempt >= c.retry.MaxAttempts || !shouldRetry(err, mayRepeat) {
+		if attempt >= c.retry.MaxAttempts || !shouldRetry(err, call.mayRepeat) {
 			return nil, err
 		}
 		retryAfter := 0
@@ -250,7 +256,12 @@ func (c *Client) sendOnce(ctx context.Context, call *exchange, attempt int) (*Re
 	if err != nil {
 		return nil, &ConfigError{Field: "request", Message: err.Error()}
 	}
-	c.applyHeaders(req, call)
+	req.Header = call.headers.Clone()
+	if !call.mayRepeat {
+		// why: over a kept-alive connection that drops, net/http sends a request with
+		// an Idempotency-Key again by itself, unless its body cannot be read twice
+		req.GetBody = nil
+	}
 
 	c.log(LogEvent{Phase: "request", Method: call.method, URL: call.url, Attempt: attempt})
 	failed := func(op string, cause error) error {
@@ -280,15 +291,13 @@ func (c *Client) sendOnce(ctx context.Context, call *exchange, attempt int) (*Re
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: body, RequestID: requestID, Attempts: attempt}, nil
 }
 
-// decode fills out, if given, from the JSON body of a success.
-func decode(resp *Response, out any, summary RequestSummary) error {
-	if out == nil || len(resp.Body) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(resp.Body, out); err != nil {
+// readAnswer checks the JSON body of a success for the keys it must have, and
+// fills opts.Out, if given, from it.
+func readAnswer(resp *Response, opts RequestOptions, summary RequestSummary) error {
+	unreadable := func(message string) error {
 		return &APIError{
 			ErrorCode:      "DECODE_ERROR",
-			Message:        "cannot decode response body: " + err.Error(),
+			Message:        message,
 			HTTPStatus:     resp.Status,
 			RequestID:      resp.RequestID,
 			ResponseBody:   string(resp.Body),
@@ -296,5 +305,43 @@ func decode(resp *Response, out any, summary RequestSummary) error {
 			Attempts:       resp.Attempts,
 		}
 	}
+	if len(opts.RequiredKeys) > 0 {
+		var answer any
+		// why: an empty or broken body has none of the keys, which the error below says
+		_ = json.Unmarshal(resp.Body, &answer)
+		for _, key := range opts.RequiredKeys {
+			if !hasKey(answer, strings.Split(key, ".")) {
+				return unreadable(fmt.Sprintf("%s %s answered without %q", summary.Method, summary.Path, key))
+			}
+		}
+	}
+	if opts.Out == nil || len(resp.Body) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(resp.Body, opts.Out); err != nil {
+		return unreadable("cannot decode response body: " + err.Error())
+	}
 	return nil
+}
+
+// hasKey reports whether value has a value at path, in every entry of the lists on the way.
+func hasKey(value any, path []string) bool {
+	if len(path) == 0 {
+		return value != nil
+	}
+	object, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	inside := object[path[0]]
+	list, ok := inside.([]any)
+	if !ok || len(path) == 1 {
+		return hasKey(inside, path[1:])
+	}
+	for _, entry := range list {
+		if !hasKey(entry, path[1:]) {
+			return false
+		}
+	}
+	return true
 }

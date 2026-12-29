@@ -16,13 +16,15 @@ import sys
 from pathlib import Path
 
 SPEC_DIR = Path(__file__).resolve().parent.parent / "spec"
-TICKET = r"[A-Z]{2,}-\d+"
+TICKET = r"[A-Z][A-Z0-9]+-(?=[A-Z]*\d)[A-Z0-9]+"
 REMOVALS = (
     (re.compile(rf"Changed in {TICKET} — previously"), "Previously"),
     (re.compile(r" \(\w+ routes\.rb\)"), ""),
 )
-# A bare ticket pattern would also hit sample references (REF-001), so look for it in prose.
-FORBIDDEN = re.compile(rf"\b(?:in|see|per|since|for) {TICKET}\b|\({TICKET}\)|\w+\.rb\b")
+FORBIDDEN = re.compile(rf"\b{TICKET}\b|\w+\.rb\b")
+# What the documents have that only looks like a ticket: bank references, invoices, algorithms.
+# A new sample is refused until it is added here by name.
+SAMPLES = {"HMAC-SHA256", "INV-2024", "MAIN-001", "REF-001", "REF-123", "SPEI-202412140001", "UTF-8"}
 HEADER = """\
 # Vendored API description, {version}. Do not edit by hand: bin/vendor_spec.py writes it.
 # SHA-256 of the document it was made from: {digest}
@@ -34,9 +36,9 @@ def vendor(source: Path, version: str) -> str:
     text = raw.decode("utf-8")
     for pattern, replacement in REMOVALS:
         text = pattern.sub(replacement, text)
-    left = sorted({match.group(0) for match in FORBIDDEN.finditer(text)})
+    left = sorted({match.group(0) for match in FORBIDDEN.finditer(text)} - SAMPLES)
     if left:
-        sys.exit(f"{source}: not fit for a public repository, add a removal for: {', '.join(left)}")
+        sys.exit(f"{source}: may not fit a public repository: {', '.join(left)}. Add a removal, or a sample.")
     # The upstream document pads some lines; a snapshot diff should show changes only.
     text = "\n".join(line.rstrip() for line in text.splitlines()) + "\n"
     return HEADER.format(version=version, digest=hashlib.sha256(raw).hexdigest()) + text

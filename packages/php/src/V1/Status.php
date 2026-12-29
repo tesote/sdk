@@ -18,11 +18,11 @@ final class Status
 
     public function check(): StatusInfo
     {
-        return StatusInfo::fromArray(Operations::call($this->transport, 'GET /status', expects: 'status'));
+        return StatusInfo::fromArray(Operations::call($this->transport, 'GET /status'));
     }
 
     public function whoami(): WhoAmI
     {
-        return WhoAmI::fromArray(Operations::call($this->transport, 'GET /whoami', expects: 'client'));
+        return WhoAmI::fromArray(Operations::call($this->transport, 'GET /whoami'));
     }
 }
