@@ -7,8 +7,7 @@ namespace Tesote\Sdk\V2;
 use Tesote\Sdk\Transport;
 
 /**
- * v2 client. v1 surface plus writes for sync, transaction orders, batches,
- * payment methods, plus bulk + search.
+ * v2 client. v1 surface plus sync, sync sessions, export, bulk and search.
  */
 final class Client
 {

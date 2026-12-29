@@ -13,6 +13,7 @@
 export {
   AccountDisabledError,
   AccountNotFoundError,
+  AccountNotSyncableError,
   ApiError,
   ApiKeyRevokedError,
   BankConnectionNotFoundError,
@@ -22,6 +23,8 @@ export {
   BatchValidationError,
   ConfigError,
   EndpointRemovedError,
+  ForbiddenAccountScopeError,
+  ForbiddenActionScopeError,
   HistorySyncForbiddenError,
   InternalServerError,
   InvalidCountError,
@@ -30,12 +33,14 @@ export {
   InvalidLimitError,
   InvalidOrderStateError,
   InvalidQueryError,
+  InvalidStatusError,
   MissingDateRangeError,
   MutationDuringPaginationError,
   mapApiError,
   NetworkError,
   NotFoundError,
   PaymentMethodNotFoundError,
+  QueryTimeoutError,
   RateLimitExceededError,
   type RequestSummary,
   redactBearer,
@@ -82,9 +87,10 @@ export type {
   PaymentMethodTesoteAccount,
   PaymentMethodType,
 } from './models/payment_method.js';
-export type { SearchResult } from './models/search.js';
+export type { SearchPagination, SearchResult } from './models/search.js';
 export type { StatusResponse, WhoamiClient, WhoamiResponse } from './models/status.js';
 export type {
+  BalanceSync,
   SyncSession,
   SyncSessionError,
   SyncSessionPerformance,
@@ -93,6 +99,7 @@ export type {
   SyncRemoved,
   SyncResult,
   SyncTransaction,
+  SyncTransactionIntercompanyTransfer,
 } from './models/sync_transaction.js';
 export type {
   CursorPagination,

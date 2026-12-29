@@ -54,7 +54,7 @@ describe('V1 accounts', () => {
   });
 
   it('get hits /v1/accounts/{id}', async () => {
-    const { fetch, calls } = makeFetchMock([jsonResponse(200, accountFixture('a1'))]);
+    const { fetch, calls } = makeFetchMock([jsonResponse(200, { account: accountFixture('a1') })]);
     const c = new V1Client({ apiKey: 'k', fetch });
     const r = await c.accounts.get('a1');
     expect(r.id).toBe('a1');

@@ -89,7 +89,7 @@ def test_iter_stops_when_first_page_empty() -> None:
 
 
 def test_get_returns_transaction_model() -> None:
-    transport, _ = make_transport([ok_response(_txn("t_1"))])
+    transport, _ = make_transport([ok_response({"transaction": _txn("t_1")})])
     txn = TransactionsResource(transport).get("t_1")
     assert txn.id == "t_1"
     assert txn.data.amount_cents == 1000

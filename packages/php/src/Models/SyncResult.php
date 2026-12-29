@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\Models;
 
-/** Result envelope returned by POST /v2/.../transactions/sync. */
+/**
+ * Result envelope returned by POST /v2/.../transactions/sync.
+ *
+ * cursorUsed is where this page starts; cursorResolvedFrom says how the API got
+ * it: explicit, stored, window_anchor or beginning.
+ */
 final class SyncResult
 {
     /**
@@ -18,6 +23,8 @@ final class SyncResult
         public readonly array $removed,
         public readonly ?string $nextCursor,
         public readonly bool $hasMore,
+        public readonly ?string $cursorUsed = null,
+        public readonly ?string $cursorResolvedFrom = null,
     ) {
     }
 
@@ -51,6 +58,8 @@ final class SyncResult
             removed: $removed,
             nextCursor: isset($data['next_cursor']) ? (string) $data['next_cursor'] : null,
             hasMore: (bool) ($data['has_more'] ?? false),
+            cursorUsed: isset($data['cursor_used']) ? (string) $data['cursor_used'] : null,
+            cursorResolvedFrom: isset($data['cursor_resolved_from']) ? (string) $data['cursor_resolved_from'] : null,
         );
     }
 }

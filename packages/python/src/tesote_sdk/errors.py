@@ -54,7 +54,7 @@ class TesoteError(Exception):
 
 
 class ConfigError(TesoteError):
-    """Bad SDK configuration. Raised synchronously at construction."""
+    """Bad SDK configuration or a bad argument. Raised before anything is sent."""
 
 
 class EndpointRemovedError(TesoteError):
@@ -105,6 +105,14 @@ class AccountDisabledError(ApiError):
 
 class HistorySyncForbiddenError(ApiError):
     """403 ``HISTORY_SYNC_FORBIDDEN``."""
+
+
+class ForbiddenAccountScopeError(ApiError):
+    """403 ``FORBIDDEN_ACCOUNT_SCOPE`` -- the API key may not read this account."""
+
+
+class ForbiddenActionScopeError(ApiError):
+    """403 ``FORBIDDEN_ACTION_SCOPE`` -- the API key may not do this."""
 
 
 # 404 family -----------------------------------------------------------------
@@ -168,6 +176,10 @@ class BatchValidationError(ApiError):
     """400 ``BATCH_VALIDATION_ERROR``."""
 
 
+class InvalidStatusError(ApiError):
+    """400 ``INVALID_STATUS`` -- the message lists the values the API takes."""
+
+
 class UnprocessableContentError(ApiError):
     """422 ``UNPROCESSABLE_CONTENT`` -- generic validation failure."""
 
@@ -200,6 +212,10 @@ class BankSubmissionError(ApiError):
     """422 ``BANK_SUBMISSION_ERROR``."""
 
 
+class AccountNotSyncableError(UnprocessableContentError):
+    """422 ``ACCOUNT_NOT_SYNCABLE`` -- no bank connection of the account can be synced."""
+
+
 # 429 family -----------------------------------------------------------------
 
 
@@ -222,6 +238,10 @@ class BankUnderMaintenanceError(ApiError):
     """503 ``BANK_UNDER_MAINTENANCE``."""
 
 
+class QueryTimeoutError(ServiceUnavailableError):
+    """503 ``QUERY_TIMEOUT`` -- too slow on the server. Narrow the query; it is not retried."""
+
+
 class InternalError(ApiError):
     """500 ``INTERNAL_ERROR``."""
 
@@ -233,6 +253,8 @@ ERROR_CODE_TO_CLASS: Dict[str, Type[ApiError]] = {
     "WORKSPACE_SUSPENDED": WorkspaceSuspendedError,
     "ACCOUNT_DISABLED": AccountDisabledError,
     "HISTORY_SYNC_FORBIDDEN": HistorySyncForbiddenError,
+    "FORBIDDEN_ACCOUNT_SCOPE": ForbiddenAccountScopeError,
+    "FORBIDDEN_ACTION_SCOPE": ForbiddenActionScopeError,
     "ACCOUNT_NOT_FOUND": AccountNotFoundError,
     "TRANSACTION_NOT_FOUND": TransactionNotFoundError,
     "SYNC_SESSION_NOT_FOUND": SyncSessionNotFoundError,
@@ -245,6 +267,7 @@ ERROR_CODE_TO_CLASS: Dict[str, Type[ApiError]] = {
     "INVALID_ORDER_STATE": InvalidOrderStateError,
     "VALIDATION_ERROR": ValidationError,
     "BATCH_VALIDATION_ERROR": BatchValidationError,
+    "INVALID_STATUS": InvalidStatusError,
     "UNPROCESSABLE_CONTENT": UnprocessableContentError,
     "INVALID_DATE_RANGE": InvalidDateRangeError,
     "MISSING_DATE_RANGE": MissingDateRangeError,
@@ -253,9 +276,11 @@ ERROR_CODE_TO_CLASS: Dict[str, Type[ApiError]] = {
     "INVALID_LIMIT": InvalidLimitError,
     "INVALID_QUERY": InvalidQueryError,
     "BANK_SUBMISSION_ERROR": BankSubmissionError,
+    "ACCOUNT_NOT_SYNCABLE": AccountNotSyncableError,
     "RATE_LIMIT_EXCEEDED": RateLimitExceededError,
     "SYNC_RATE_LIMIT_EXCEEDED": SyncRateLimitExceededError,
     "BANK_UNDER_MAINTENANCE": BankUnderMaintenanceError,
+    "QUERY_TIMEOUT": QueryTimeoutError,
     "INTERNAL_ERROR": InternalError,
 }
 
@@ -301,6 +326,8 @@ __all__ = [
     "WorkspaceSuspendedError",
     "AccountDisabledError",
     "HistorySyncForbiddenError",
+    "ForbiddenAccountScopeError",
+    "ForbiddenActionScopeError",
     # 404
     "NotFoundError",
     "AccountNotFoundError",
@@ -317,6 +344,7 @@ __all__ = [
     # 400/422 validation
     "ValidationError",
     "BatchValidationError",
+    "InvalidStatusError",
     "UnprocessableContentError",
     "InvalidDateRangeError",
     "MissingDateRangeError",
@@ -325,12 +353,14 @@ __all__ = [
     "InvalidLimitError",
     "InvalidQueryError",
     "BankSubmissionError",
+    "AccountNotSyncableError",
     # 429
     "RateLimitExceededError",
     "SyncRateLimitExceededError",
     # 5xx
     "ServiceUnavailableError",
     "BankUnderMaintenanceError",
+    "QueryTimeoutError",
     "InternalError",
     # tables
     "ERROR_CODE_TO_CLASS",

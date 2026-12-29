@@ -22,10 +22,8 @@ describe('V2 syncSessions', () => {
   it('list builds query and yields sessions', async () => {
     const { fetch, calls } = makeFetchMock([
       jsonResponse(200, {
-        sync_sessions: [session('s1'), session('s2')],
-        limit: 50,
-        offset: 0,
-        has_more: false,
+        total: 2,
+        sessions: [session('s1'), session('s2')],
       }),
     ]);
     const c = new V2Client({ apiKey: 'k', fetch });
@@ -66,16 +64,12 @@ describe('V2 syncSessions', () => {
   it('listAll iterates offset pagination', async () => {
     const { fetch, calls } = makeFetchMock([
       jsonResponse(200, {
-        sync_sessions: [session('s1'), session('s2')],
-        limit: 2,
-        offset: 0,
-        has_more: true,
+        total: 2,
+        sessions: [session('s1'), session('s2')],
       }),
       jsonResponse(200, {
-        sync_sessions: [session('s3')],
-        limit: 2,
-        offset: 2,
-        has_more: false,
+        total: 1,
+        sessions: [session('s3')],
       }),
     ]);
     const c = new V2Client({ apiKey: 'k', fetch });

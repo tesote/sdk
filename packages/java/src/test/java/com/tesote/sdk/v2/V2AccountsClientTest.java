@@ -53,8 +53,8 @@ class V2AccountsClientTest {
     @Test
     void getDeserializesV2Account() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"id\":\"a1\",\"name\":\"v2 acct\","
-                        + "\"data\":{\"currency\":\"VES\",\"balance_cents\":\"1000\"}}"));
+                .setBody("{\"account\":{\"id\":\"a1\",\"name\":\"v2 acct\","
+                        + "\"data\":{\"currency\":\"VES\",\"balance_cents\":\"1000\"}}}"));
 
         Account a = client.accounts().get("a1");
         assertEquals("a1", a.id());

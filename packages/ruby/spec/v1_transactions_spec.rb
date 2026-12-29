@@ -18,7 +18,7 @@ RSpec.describe TesoteSdk::V1::Transactions do
         counterparty: { name: 'Cafe' }
       }
       stub_request(:get, "#{base_url}/v1/transactions/t_1")
-        .to_return(status: 200, body: payload.to_json)
+        .to_return(status: 200, body: { transaction: payload }.to_json)
 
       result = client.transactions.get('t_1')
       expect(result).to be_a(TesoteSdk::Models::Transaction)

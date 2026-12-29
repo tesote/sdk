@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\Models;
 
-/** One row from the bulk_results array of POST /v2/transactions/bulk. */
+/**
+ * One account of the answer to POST /v2/transactions/bulk.
+ *
+ * total counts this page, pagination->totalCount all of the account's transactions.
+ */
 final class BulkAccountResult
 {
     /**
@@ -14,6 +18,7 @@ final class BulkAccountResult
         public readonly string $accountId,
         public readonly array $transactions,
         public readonly CursorPagination $pagination,
+        public readonly int $total = 0,
     ) {
     }
 
@@ -29,11 +34,14 @@ final class BulkAccountResult
             }
         }
         $pagination = is_array($data['pagination'] ?? null) ? $data['pagination'] : [];
+        // why: total_count is capped by the API, so a full page is the sign that there is another.
+        $pagination['has_more'] = count($transactions) >= (int) ($pagination['per_page'] ?? 0);
 
         return new self(
             accountId: (string) ($data['account_id'] ?? ''),
             transactions: $transactions,
             pagination: CursorPagination::fromArray($pagination),
+            total: (int) ($data['total'] ?? 0),
         );
     }
 }

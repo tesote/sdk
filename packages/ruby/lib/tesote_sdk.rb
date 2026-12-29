@@ -2,6 +2,7 @@ require_relative 'tesote_sdk/version'
 require_relative 'tesote_sdk/errors'
 require_relative 'tesote_sdk/transport'
 require_relative 'tesote_sdk/models'
+require_relative 'tesote_sdk/operations'
 require_relative 'tesote_sdk/pagination'
 
 module TesoteSdk

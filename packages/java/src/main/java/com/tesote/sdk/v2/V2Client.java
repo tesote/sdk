@@ -8,11 +8,12 @@ import java.time.Duration;
 import java.util.function.Consumer;
 
 /**
- * v2 client. Adds writes for payments + sync orchestration on top of v1.
+ * v2 client. v1 surface plus sync, sync sessions, export, bulk and search.
  *
  * <p>Each accessor returns the same instance for the lifetime of the client.
  * The client is thread-safe; share it.
  */
+@SuppressWarnings("deprecation") // why: it keeps the removed clients
 public final class V2Client {
     static final String VERSION_PATH = "/v2";
 

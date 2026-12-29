@@ -39,7 +39,7 @@ class ApiException extends TesoteException
         $retryAfter = self::pickRetryAfter($envelope, $headers);
         $requestId = $headers['x-request-id'] ?? null;
 
-        $class = self::dispatch($errorCode);
+        $class = self::dispatch($errorCode, $status);
 
         return new $class(
             $message,
@@ -89,7 +89,7 @@ class ApiException extends TesoteException
     /**
      * @return class-string<self>
      */
-    private static function dispatch(string $errorCode): string
+    private static function dispatch(string $errorCode, int $status): string
     {
         return match ($errorCode) {
             'UNAUTHORIZED' => UnauthorizedException::class,
@@ -121,7 +121,12 @@ class ApiException extends TesoteException
             'BANK_SUBMISSION_ERROR' => BankSubmissionException::class,
             'BATCH_VALIDATION_ERROR' => BatchValidationException::class,
             'INTERNAL_ERROR' => InternalErrorException::class,
-            default => self::class,
+            'QUERY_TIMEOUT' => QueryTimeoutException::class,
+            'INVALID_STATUS' => InvalidStatusException::class,
+            'FORBIDDEN_ACCOUNT_SCOPE' => ForbiddenAccountScopeException::class,
+            'FORBIDDEN_ACTION_SCOPE' => ForbiddenActionScopeException::class,
+            'ACCOUNT_NOT_SYNCABLE' => AccountNotSyncableException::class,
+            default => $status === 503 ? ServiceUnavailableException::class : self::class,
         };
     }
 }

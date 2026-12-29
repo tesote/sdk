@@ -5,15 +5,15 @@ declare(strict_types=1);
 namespace Tesote\Sdk\Internal;
 
 /**
- * Derives a stable cache key for a (method, url, api-key-suffix) tuple.
+ * Derives the cache key of a request.
  *
- * The api-key suffix is included so concurrent processes sharing one cache
- * backend with different keys cannot read each other's cached responses.
+ * It holds a hash of the whole API key, so clients that share a cache backend
+ * never read each other's answers. The URL includes the base URL.
  */
 final class CacheKey
 {
     public static function for(string $method, string $url, string $apiKey): string
     {
-        return hash('sha256', $method . ' ' . $url . ' ' . substr($apiKey, -4));
+        return hash('sha256', $method . ' ' . $url . ' ' . hash('sha256', $apiKey));
     }
 }

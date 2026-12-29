@@ -16,5 +16,6 @@
 //	accounts, err := v2c.Accounts.List(ctx, v2.ListOptions{})
 //
 // All public I/O methods accept context.Context as their first argument; pass
-// a context with a deadline to bound the request.
+// a context with a deadline to bound the request, retries included. Without a
+// deadline each attempt stops after DefaultTimeout.
 package tesote

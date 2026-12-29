@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 namespace Tesote.Sdk.V2;
 
 /// <summary>
-/// v2 client. Adds writes for payments + sync orchestration on top of v1.
+/// v2 client. v1 surface plus sync, sync sessions, export, bulk and search.
 /// </summary>
 public sealed class V2Client : IAsyncDisposable, IDisposable
 {
@@ -23,13 +23,14 @@ public sealed class V2Client : IAsyncDisposable, IDisposable
     /// <summary>Sync sessions resource client.</summary>
     public SyncSessionsClient SyncSessions { get; }
 
-    /// <summary>Transaction orders resource client.</summary>
+#pragma warning disable CS0618 // why: the client keeps the removed resources
+    /// <summary>Transaction orders; the API no longer has them.</summary>
     public TransactionOrdersClient TransactionOrders { get; }
 
-    /// <summary>Batches resource client.</summary>
+    /// <summary>Batches; the API no longer has them.</summary>
     public BatchesClient Batches { get; }
 
-    /// <summary>Payment methods resource client.</summary>
+    /// <summary>Payment methods; the API no longer has them.</summary>
     public PaymentMethodsClient PaymentMethods { get; }
 
     /// <summary>Construct a v2 client from <see cref="ClientOptions"/>.</summary>
@@ -41,10 +42,11 @@ public sealed class V2Client : IAsyncDisposable, IDisposable
         Accounts = new AccountsClient(Transport);
         Transactions = new TransactionsClient(Transport);
         SyncSessions = new SyncSessionsClient(Transport);
-        TransactionOrders = new TransactionOrdersClient(Transport);
-        Batches = new BatchesClient(Transport);
-        PaymentMethods = new PaymentMethodsClient(Transport);
+        TransactionOrders = new TransactionOrdersClient();
+        Batches = new BatchesClient();
+        PaymentMethods = new PaymentMethodsClient();
     }
+#pragma warning restore CS0618
 
     /// <summary>Last captured rate-limit snapshot.</summary>
     public RateLimitSnapshot LastRateLimit => Transport.LastRateLimit;

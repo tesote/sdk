@@ -189,17 +189,6 @@ final class TransportTest extends TestCase
         }
     }
 
-    public function testTimeoutRetriedWhenIdempotencyKeyPresent(): void
-    {
-        // why: with an idempotency key the request is replay-safe, so timeouts retry up to maxAttempts.
-        $this->curl->enqueue(new CurlResult(0, '', [], CURLE_OPERATION_TIMEOUTED, 'timed out'));
-        $this->curl->enqueue(self::ok('{"ok":true}'));
-        $body = $this->makeTransport(['maxAttempts' => 2])
-            ->request('POST', '/v3/accounts/abc/sync', null, [], ['idempotencyKey' => 'caller-key']);
-        self::assertSame(['ok' => true], $body);
-        self::assertCount(2, $this->curl->calls);
-    }
-
     public function testRequestSummaryRedactsBearer(): void
     {
         $this->curl->enqueue(new CurlResult(

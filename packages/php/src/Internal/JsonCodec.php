@@ -14,10 +14,15 @@ final class JsonCodec
     private const ENCODE_FLAGS = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
 
     /**
+     * Encode a request body, which is always an object: [] becomes {}.
+     *
      * @param array<mixed> $body
      */
     public static function encode(array $body): string
     {
+        if ($body === []) {
+            return '{}';
+        }
         try {
             return json_encode($body, self::ENCODE_FLAGS);
         } catch (\JsonException $e) {
@@ -26,18 +31,21 @@ final class JsonCodec
     }
 
     /**
+     * Decode an answer; an empty one (204) is null.
+     *
      * @return array<mixed>|null
+     *
+     * @throws \JsonException when the body is not a JSON object or list
      */
     public static function decode(string $body): ?array
     {
         if ($body === '') {
             return null;
         }
-        try {
-            $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return null;
+        $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($decoded)) {
+            throw new \JsonException('not a JSON object');
         }
-        return is_array($decoded) ? $decoded : null;
+        return $decoded;
     }
 }

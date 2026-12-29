@@ -52,7 +52,7 @@ using Tesote.Sdk.V2;
 var client = new V2Client(new ClientOptions
 {
     ApiKey = apiKey,
-    BaseUrl = "https://equipo-staging.tesote.com/api",
+    BaseUrl = "https://demo.tesote.com/api",
     UserAgent = "MyApp/1.0",
     RequestTimeout = TimeSpan.FromSeconds(30),
     RetryPolicy = new RetryPolicy(3,
@@ -105,6 +105,10 @@ the full taxonomy.
 
 The platform is poll-based for v1/v2 — there are no server push
 notifications.
+
+## Transaction orders, batches, payment methods
+
+The API no longer has them, and no other endpoints replace them. `TransactionOrders`, `Batches` and `PaymentMethods` stay, marked `[Obsolete]`, and every method throws `EndpointRemovedException` without a request.
 
 ## Runtime dependencies
 

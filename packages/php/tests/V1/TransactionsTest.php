@@ -13,7 +13,7 @@ final class TransactionsTest extends TestCaseBase
 {
     public function testGetReturnsTransaction(): void
     {
-        $this->enqueueOk([
+        $this->enqueueOk(['transaction' => [
             'id' => 'txn-1',
             'status' => 'posted',
             'data' => [
@@ -31,7 +31,7 @@ final class TransactionsTest extends TestCaseBase
                 ['name' => 'Income', 'external_category_code' => 'INC', 'created_at' => 't', 'updated_at' => 't'],
             ],
             'counterparty' => ['name' => 'Employer'],
-        ]);
+        ]]);
         $client = new Client(['transport' => $this->makeTransport()]);
         $txn = $client->transactions->get('txn-1');
 

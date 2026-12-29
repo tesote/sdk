@@ -83,7 +83,7 @@ def test_iter_for_account_follows_cursor() -> None:
 
 
 def test_get_uses_v2_path() -> None:
-    transport, opener = make_transport([ok_response(_v1_txn("t_1"))])
+    transport, opener = make_transport([ok_response({"transaction": _v1_txn("t_1")})])
     txn = TransactionsResource(transport).get("t_1")
     assert txn.id == "t_1"
     assert opener.calls[0]["url"].endswith("/v2/transactions/t_1")
@@ -101,7 +101,7 @@ def test_get_404() -> None:
         TransactionsResource(transport).get("t_missing")
 
 
-def test_sync_round_trip_with_options_and_idempotency() -> None:
+def test_sync_round_trip_with_idempotency_key() -> None:
     transport, opener = make_transport(
         [
             ok_response(
@@ -119,7 +119,6 @@ def test_sync_round_trip_with_options_and_idempotency() -> None:
         "acct_1",
         count=100,
         cursor="now",
-        include_running_balance=True,
         idempotency_key="sync-key",
     )
     assert len(delta.added) == 1
@@ -129,15 +128,10 @@ def test_sync_round_trip_with_options_and_idempotency() -> None:
     assert delta.has_more is False
     headers = dict(opener.calls[0]["headers"])
     assert headers["Idempotency-key"] == "sync-key"
-    # body shape: count + cursor + options.include_running_balance
     import json as _json
 
     body = _json.loads(opener.calls[0]["body"].decode("utf-8"))
-    assert body == {
-        "count": 100,
-        "cursor": "now",
-        "options": {"include_running_balance": True},
-    }
+    assert body == {"count": 100, "cursor": "now"}
 
 
 def test_sync_invalid_count_raises_typed_error() -> None:
@@ -181,7 +175,7 @@ def test_sync_legacy_uses_non_nested_path_and_passes_account_id_in_body() -> Non
     import json as _json
 
     body = _json.loads(opener.calls[0]["body"].decode("utf-8"))
-    assert body["account_id"] == "acct_1"
+    assert body["tesote_account_id"] == "acct_1"
     assert body["count"] == 10
 
 
@@ -190,11 +184,11 @@ def test_bulk_sends_account_ids_and_returns_typed_results() -> None:
         [
             ok_response(
                 {
-                    "bulk_results": [
+                    "results": [
                         {
                             "account_id": "acct_1",
                             "transactions": [_v1_txn("t1")],
-                            "pagination": {"has_more": False, "after_id": "t1"},
+                            "pagination": {"current_page": 1, "per_page": 10},
                         }
                     ]
                 }
@@ -226,14 +220,14 @@ def test_bulk_empty_account_ids_raises_unprocessable_content() -> None:
 
 def test_search_required_q_in_query_string() -> None:
     transport, opener = make_transport(
-        [ok_response({"transactions": [_v1_txn("t1")], "total": 1})]
+        [ok_response({"transactions": [_v1_txn("t1")], "pagination": {"total_count": 1}})]
     )
     result = TransactionsResource(transport).search(
         "coffee", account_id="acct_1", limit=10
     )
     assert result.total == 1
     assert "q=coffee" in opener.calls[0]["url"]
-    assert "account_id=acct_1" in opener.calls[0]["url"]
+    assert "tesote_account_id=acct_1" in opener.calls[0]["url"]
 
 
 def test_search_missing_q_returns_unprocessable_content() -> None:

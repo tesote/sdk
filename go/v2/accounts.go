@@ -2,10 +2,10 @@ package v2
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	tesote "github.com/tesote/sdk/go"
+	"github.com/tesote/sdk/go/internal/api"
 )
 
 // AccountsService groups v2 account endpoints.
@@ -21,28 +21,21 @@ type AccountsListOptions struct {
 	Sort    string
 }
 
-func (o AccountsListOptions) query() map[string]string {
-	q := map[string]string{}
-	if o.Page > 0 {
-		q["page"] = strconv.Itoa(o.Page)
-	}
-	if o.PerPage > 0 {
-		q["per_page"] = strconv.Itoa(o.PerPage)
-	}
-	if o.Include != "" {
-		q["include"] = o.Include
-	}
-	if o.Sort != "" {
-		q["sort"] = o.Sort
-	}
-	return q
+func (o AccountsListOptions) params() api.Params {
+	p := api.Params{}
+	p.Number("page", o.Page)
+	p.Number("per_page", o.PerPage)
+	p.Text("include", o.Include)
+	p.Text("sort", o.Sort)
+	return p
 }
 
 // List lists accounts. GET /v2/accounts.
 func (s *AccountsService) List(ctx context.Context, opts AccountsListOptions) (*tesote.AccountListResponse, error) {
 	out := &tesote.AccountListResponse{}
-	_, err := s.client.Do(ctx, "GET", pathPrefix+"/accounts", tesote.RequestOptions{
-		Query:    opts.query(),
+	_, err := api.Call(ctx, s.client, "GET /v2/accounts", api.Options{
+		Params:   opts.params(),
+		Expects:  "accounts",
 		Out:      out,
 		CacheTTL: time.Minute,
 	})
@@ -54,15 +47,18 @@ func (s *AccountsService) List(ctx context.Context, opts AccountsListOptions) (*
 
 // Get fetches a single account. GET /v2/accounts/{id}.
 func (s *AccountsService) Get(ctx context.Context, id string) (*tesote.Account, error) {
-	out := &tesote.Account{}
-	_, err := s.client.Do(ctx, "GET", pathPrefix+"/accounts/"+id, tesote.RequestOptions{
-		Out:      out,
+	var out struct {
+		Account *tesote.Account `json:"account"`
+	}
+	_, err := api.Call(ctx, s.client, "GET /v2/accounts/{account_id}", api.Options{
+		Expects:  "account",
+		Out:      &out,
 		CacheTTL: 5 * time.Minute,
-	})
+	}, id)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return out.Account, nil
 }
 
 // AccountSyncOptions controls POST /v2/accounts/{id}/sync.
@@ -71,13 +67,16 @@ type AccountSyncOptions struct {
 	IdempotencyKey string
 }
 
-// Sync triggers an account sync. POST /v2/accounts/{id}/sync.
+// Sync starts a bank sync of an account; read SyncSessions for the outcome. It
+// opens a session at the bank, so it is not sent again when its answer is lost.
+// POST /v2/accounts/{id}/sync.
 func (s *AccountsService) Sync(ctx context.Context, id string, opts AccountSyncOptions) (*tesote.AccountSyncResponse, error) {
 	out := &tesote.AccountSyncResponse{}
-	_, err := s.client.Do(ctx, "POST", pathPrefix+"/accounts/"+id+"/sync", tesote.RequestOptions{
-		IdempotencyKey: opts.IdempotencyKey,
+	_, err := api.Call(ctx, s.client, "POST /v2/accounts/{account_id}/sync", api.Options{
+		Expects:        "sync_session_id",
 		Out:            out,
-	})
+		IdempotencyKey: opts.IdempotencyKey,
+	}, id)
 	if err != nil {
 		return nil, err
 	}

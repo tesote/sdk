@@ -4,6 +4,57 @@ All notable changes to `tesote-sdk` (Ruby) are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is
 [SemVer](https://semver.org/) per the SDK's back-compat policy.
 
+## Unreleased
+
+### Fixed
+
+- The opt-in cache is separate per API key. Please update if one process uses more than
+  one key.
+- A search sends the account, `limit` and `offset` as the API reads them. `limit` and
+  `offset` name a page, so `offset` is a multiple of `limit`; the same holds for bulk.
+  `total` is the total of the search.
+- `bulk_results` of a bulk fetch and `items` of `sync_sessions.list` have the rows the
+  API sends, with limit, offset and "has more". The enumerators read every page,
+  backwards too.
+- Reading one account or one transaction returns the record.
+- `transactions.sync_legacy` takes `account_id`, which it needs.
+- A request is sent again after 502, 503, 504, a timeout or a lost connection only when
+  a second run changes nothing: reads, bulk, and `transactions.sync` with a cursor of an
+  earlier page. A sync without a cursor, an account sync and any other mutation are sent
+  once. A 429 is repeated for every request.
+- `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
+- A 2xx answer that is not JSON, or that lacks what the call returns, is
+  `TransportError` with the code `INVALID_RESPONSE`, not an empty result.
+- The scores in `performance` are numbers or `nil`.
+- A request is sent as often as the retry rules of the SDK say; `Net::HTTP` adds none of
+  its own.
+
+### Changed
+
+- An argument the API would ignore raises `ConfigError` before anything is sent: scope
+  and cursors in a search; scope, pages and cursors in an export;
+  `include_running_balance` in a sync, which a setting of the workspace decides.
+- `Idempotency-Key` is still sent, for tracing. The API does not read it.
+
+### Added
+
+- Fields `description_2`, `external_identifier`, `email`, `total_capped`, `cursor_used`,
+  `cursor_resolved_from`, `intercompany_transfer`, `balance_sync`, the `pagination` of a
+  search and the page numbers of a bulk result.
+- `external_service_id` filter; `bom` for `transactions.export`; `start_date` and
+  `end_date` for `transactions.bulk`.
+- Errors `QueryTimeoutError` (a `ServiceUnavailableError`), `InvalidStatusError`,
+  `ForbiddenAccountScopeError`, `ForbiddenActionScopeError`, `AccountNotSyncableError`
+  (an `UnprocessableContentError`).
+- `retry_safe:` in the options of the transport, for requests you send through the
+  transport yourself.
+
+### Deprecated
+
+- `transaction_orders`, `batches` and `payment_methods`: the API no longer has these
+  endpoints, and no others replace them. Every method raises `EndpointRemovedError`
+  without a request.
+
 ## 0.2.0 - 2026-04-28
 
 ### Added

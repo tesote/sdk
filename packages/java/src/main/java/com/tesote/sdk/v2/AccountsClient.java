@@ -1,15 +1,12 @@
 package com.tesote.sdk.v2;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.tesote.sdk.Transport;
-import com.tesote.sdk.internal.Json;
-import com.tesote.sdk.internal.QueryParams;
+import com.tesote.sdk.internal.Operation;
+import com.tesote.sdk.internal.Params;
 import com.tesote.sdk.models.Account;
 import com.tesote.sdk.models.AccountSyncResponse;
 import com.tesote.sdk.models.AccountsPage;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Objects;
 
@@ -28,47 +25,37 @@ public final class AccountsClient {
 
     public AccountsPage list(ListParams params) {
         Objects.requireNonNull(params, "params");
-        Transport.Options opts = Transport.Options.get("/v2/accounts")
-                .query(QueryParams.of()
+        return Operation.of("GET /v2/accounts")
+                .with(Params.of()
                         .put("page", params.page)
                         .put("per_page", params.perPage)
                         .put("include", params.include)
-                        .put("sort", params.sort)
-                        .build())
-                .cacheTtl(LIST_CACHE);
-        JsonNode node = transport.request(opts);
-        return Json.treeToValue(node, AccountsPage.class);
+                        .put("sort", params.sort))
+                .cacheTtl(LIST_CACHE)
+                .read(transport, "accounts", AccountsPage.class);
     }
 
     public Account get(String id) {
         Objects.requireNonNull(id, "id");
-        Transport.Options opts = Transport.Options.get("/v2/accounts/" + encode(id))
-                .cacheTtl(GET_CACHE);
-        return Json.treeToValue(transport.request(opts), Account.class);
+        return Operation.of("GET /v2/accounts/{account_id}", id)
+                .cacheTtl(GET_CACHE)
+                .readFrom(transport, "account", Account.class);
     }
 
     /**
-     * Trigger an async bank sync for the account. The server returns 202 with
-     * a {@code sync_session_id} that can be polled via the SyncSessionsClient.
+     * Start a bank sync of the account; read SyncSessionsClient for the outcome. It opens
+     * a session at the bank, so it is not sent again when its answer is lost.
      *
-     * @param idempotencyKey optional caller-supplied key for safe retries.
+     * @param idempotencyKey sent as Idempotency-Key, for tracing: the API does not read it.
      */
     public AccountSyncResponse sync(String id, String idempotencyKey) {
         Objects.requireNonNull(id, "id");
-        Transport.Options opts = new Transport.Options();
-        opts.method = "POST";
-        opts.path = "/v2/accounts/" + encode(id) + "/sync";
-        opts.body = "{}".getBytes(StandardCharsets.UTF_8);
-        opts.bodyShape = "0 fields";
-        if (idempotencyKey != null) opts.idempotencyKey(idempotencyKey);
-        return Json.treeToValue(transport.request(opts), AccountSyncResponse.class);
+        return Operation.of("POST /v2/accounts/{account_id}/sync", id)
+                .idempotencyKey(idempotencyKey)
+                .read(transport, "sync_session_id", AccountSyncResponse.class);
     }
 
     public AccountSyncResponse sync(String id) { return sync(id, null); }
-
-    static String encode(String segment) {
-        return URLEncoder.encode(segment, StandardCharsets.UTF_8);
-    }
 
     public static final class ListParams {
         public Integer page;

@@ -178,10 +178,43 @@ fi
 # The real parity check, not the stub: it reads the Go SDK, and a missing SDK fails.
 "$python" "$root/bin/check_parity.py" | grep -qx '## go: OK' || { echo 'parity did not check the Go SDK' >&2; exit 1; }
 mkdir -p "$tmp/no-go/bin"
-cp "$root/bin/check_parity.py" "$tmp/no-go/bin/"
+cp "$root/bin/check_parity.py" "$root/bin/contract.py" "$tmp/no-go/bin/"
 ln -s "$root/spec" "$root/packages" "$tmp/no-go/"
 if report=$("$python" "$tmp/no-go/bin/check_parity.py" 2>/dev/null); then
   echo 'parity passed without the Go SDK' >&2
   exit 1
 fi
 grep -qx '## go: FAIL' <<< "$report" || { echo 'parity did not report the missing Go SDK' >&2; exit 1; }
+
+# A name that the API description does not have fails in every SDK, and so does one that an
+# SDK leaves out: the description is changed here, so all seven are wrong at once.
+mkdir -p "$tmp/contract/bin"
+cp "$root/bin/check_parity.py" "$root/bin/contract.py" "$tmp/contract/bin/"
+ln -s "$root/packages" "$root/go" "$tmp/contract/"
+differs() {
+  local change=$1 line report
+  shift
+  rm -rf "$tmp/contract/spec"
+  cp -r "$root/spec" "$tmp/contract/"
+  sed -i "$change" "$tmp/contract/spec/v2.openapi.yaml" "$tmp/contract/spec/error_codes.txt"
+  if report=$("$python" "$tmp/contract/bin/check_parity.py" 2>/dev/null); then
+    echo "parity passed after: $change" >&2
+    exit 1
+  fi
+  for line in "$@"; do
+    [ "$(grep -cE -- "^    - $line\$" <<< "$report")" -eq 7 ] || {
+      printf 'parity after %s: not seven times "%s"\n%s\n' "$change" "$line" "$report" >&2
+      exit 1
+    }
+  done
+}
+differs 's/name: tesote_account_id$/name: renamed/' \
+  'GET /v2/transactions/search: the API has no parameter tesote_account_id' \
+  'GET /v2/transactions/search: the parameter renamed cannot be sent'
+differs 's/^\( *\)cursor_used:$/\1renamed:/' \
+  '[A-Za-z]+\.cursor_used: POST /v2/accounts/\{account_id\}/transactions/sync has no such field' \
+  '[A-Za-z]+: the field renamed of POST /v2/accounts/\{account_id\}/transactions/sync is dropped'
+differs 's|^  /transactions/bulk:$|  /transactions/renamed:|' \
+  'POST /v2/transactions/bulk: the API has no such operation' \
+  'POST /v2/transactions/renamed: not in .*'
+differs 's/^QUERY_TIMEOUT$/RENAMED/' 'RENAMED: no error for this code'

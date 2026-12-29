@@ -39,7 +39,8 @@ RSpec.describe TesoteSdk::V1::Accounts do
     it 'returns Account model' do
       stub_request(:get, "#{base_url}/v1/accounts/a_1")
         .to_return(status: 200,
-                   body: { id: 'a_1', name: 'Checking', data: { currency: 'VES' }, bank: { name: 'B' } }.to_json)
+                   body: { account: { id: 'a_1', name: 'Checking', data: { currency: 'VES' },
+                                      bank: { name: 'B' } } }.to_json)
       result = client.accounts.get('a_1')
       expect(result).to be_a(TesoteSdk::Models::Account)
       expect(result.id).to eq('a_1')

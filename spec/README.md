@@ -1,5 +1,26 @@
 # spec/
 
-Frozen, vendored API contract used by every language under `packages/`. `v1.openapi.yaml` and `v2.openapi.yaml` are byte-for-byte copies of the upstream `openapi.yaml` / `openapi_v2.yaml` shipped from the Rails engine `engines/tesote_api/docs/` in the `tesote/treasury` repo, prefixed with a five-line provenance header. `parity.yaml` is the hand-curated cross-language manifest (resources + typed errors), `error_codes.txt` is the sorted list of `error_code` envelope values, and both are consumed by `bin/check_parity.py` / `.github/workflows/parity-check.yml` to assert each SDK exposes everything the manifest names.
+The API contract that every SDK is checked against. Public: no ticket numbers, no source-file names.
 
-To refresh: `cd ../treasury && git rev-parse HEAD` for the new SHA, then re-run the vendoring (`cp engines/tesote_api/docs/openapi*.yaml ../sdk/spec/` and re-add the header — see the existing files for the exact five-line format). Re-extract `error_codes.txt` from `engines/tesote_api/app/lib/tesote_api/error_codes.rb` (`grep -oE "'[A-Z_]+'" ... | tr -d "'" | sort -u`). Whenever resources or errors change, update `docs/architecture/resources.md` / `docs/architecture/errors.md` and `parity.yaml` in the same PR — `parity-check.yml` will fail until every SDK catches up.
+| File | What it is |
+|---|---|
+| `v1.openapi.yaml`, `v2.openapi.yaml` | Copies of the descriptions the API serves. Each header has the SHA-256 of its source |
+| `error_codes.txt` | Every `error_code` the API sends |
+| `parity.yaml` | Written by hand: the methods and error classes every SDK has, and under `contract` how the models map to the description, with every exception and its reason |
+
+`bin/check_parity.py` reads all of them. For each SDK it takes the operations table and the models from the source and fails on:
+
+- an operation, parameter name or response field that the description does not have
+- one that the description has and the SDK leaves out
+- an API path written outside the operations table
+- an error code without a class
+- an exception in `parity.yaml` that is no longer needed
+
+## Refresh
+
+```sh
+bin/vendor_spec.py <v1.yaml> <v2.yaml> <error codes file>
+bin/check_parity.py
+```
+
+The first takes the documents the API serves and the file that lists its error codes, and refuses text that does not belong in a public repository. The second then lists what the SDKs have to change. When the resources or the errors change, update `docs/architecture/resources.md` or `docs/architecture/errors.md` in the same PR.

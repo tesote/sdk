@@ -57,9 +57,11 @@ type LogEvent struct {
 
 // Options configures a Client.
 type Options struct {
-	APIKey      string
-	BaseURL     string
-	UserAgent   string
+	APIKey    string
+	BaseURL   string
+	UserAgent string
+	// HTTPClient sends the requests, with its own timeout. When nil, each attempt
+	// is bounded by the context, or by DefaultTimeout if that has no deadline.
 	HTTPClient  *http.Client
 	RetryPolicy RetryPolicy
 	Cache       CacheBackend

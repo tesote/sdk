@@ -22,7 +22,7 @@ final class RequestBuilder
     }
 
     /**
-     * @param array<string, scalar|array<int|string, scalar>>|null $query
+     * @param array<string, mixed>|null $query
      */
     public function buildUrl(string $path, ?array $query): string
     {

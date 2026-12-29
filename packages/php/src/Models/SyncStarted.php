@@ -12,6 +12,7 @@ final class SyncStarted
         public readonly string $syncSessionId,
         public readonly string $status,
         public readonly string $startedAt,
+        public readonly ?BalanceSync $balanceSync = null,
     ) {
     }
 
@@ -25,6 +26,7 @@ final class SyncStarted
             syncSessionId: (string) ($data['sync_session_id'] ?? ''),
             status: (string) ($data['status'] ?? ''),
             startedAt: (string) ($data['started_at'] ?? ''),
+            balanceSync: is_array($data['balance_sync'] ?? null) ? BalanceSync::fromArray($data['balance_sync']) : null,
         );
     }
 }

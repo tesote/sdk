@@ -6,6 +6,7 @@ import com.tesote.sdk.errors.ConfigException;
 import com.tesote.sdk.errors.ErrorDispatcher;
 import com.tesote.sdk.errors.NetworkException;
 import com.tesote.sdk.errors.RequestSummary;
+import com.tesote.sdk.errors.TesoteException;
 import com.tesote.sdk.errors.TimeoutException;
 import com.tesote.sdk.errors.TlsException;
 import com.tesote.sdk.errors.TransportException;
@@ -13,24 +14,29 @@ import com.tesote.sdk.internal.Json;
 
 import javax.net.ssl.SSLException;
 import java.io.IOException;
-import java.net.ConnectException;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -51,12 +57,13 @@ public final class Transport {
     private static final List<String> MUTATING_METHODS =
             List.of("POST", "PUT", "PATCH", "DELETE");
 
-    private static final List<String> JSON_BODY_METHODS =
-            List.of("POST", "PUT", "PATCH");
+    private static final List<String> FINAL_CODES =
+            List.of("QUERY_TIMEOUT", "SYNC_RATE_LIMIT_EXCEEDED");
 
     private final HttpClient httpClient;
     private final String baseUrl;
     private final String apiKey;
+    private final String cacheScope;
     private final String userAgent;
     private final RetryPolicy retryPolicy;
     private final Duration requestTimeout;
@@ -71,6 +78,7 @@ public final class Transport {
         }
         this.apiKey = b.apiKey;
         this.baseUrl = trimTrailingSlash(b.baseUrl == null ? DEFAULT_BASE_URL : b.baseUrl);
+        this.cacheScope = cacheScope(baseUrl, apiKey);
         this.userAgent = b.userAgent != null ? b.userAgent : defaultUserAgent();
         this.retryPolicy = b.retryPolicy == null ? RetryPolicy.defaults() : b.retryPolicy;
         this.requestTimeout = b.requestTimeout == null ? Duration.ofSeconds(30) : b.requestTimeout;
@@ -99,86 +107,12 @@ public final class Transport {
      * but does not parse the body.
      */
     public RawResponse requestRaw(Options opts) {
-        Map<String, String> queryView = opts.query == null ? Map.of() : Map.copyOf(opts.query);
-        RequestSummary summary = new RequestSummary(
-                opts.method, opts.path, queryView,
-                opts.bodyShape, redactBearer(apiKey));
-
-        String idempotencyKey = opts.idempotencyKey;
-        if (idempotencyKey == null && MUTATING_METHODS.contains(opts.method)) {
-            idempotencyKey = UUID.randomUUID().toString();
-        }
-
-        IOException lastIo = null;
-        ApiException lastApi = null;
-        for (int attempt = 1; attempt <= retryPolicy.maxAttempts(); attempt++) {
-            HttpRequest httpRequest = build(opts, idempotencyKey);
-            HttpResponse<byte[]> response;
-            try {
-                response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofByteArray());
-            } catch (java.net.http.HttpTimeoutException e) {
-                lastIo = e;
-                if (logger != null) logger.accept(new LogEvent(summary, attempt, -1, e));
-                if (!retryPolicy.retryOnNetwork() || attempt == retryPolicy.maxAttempts()) {
-                    throw new TimeoutException("request timed out", summary, attempt, e);
-                }
-                sleep(backoff(attempt, null));
-                continue;
-            } catch (SSLException e) {
-                throw new TlsException("TLS error: " + e.getMessage(), summary, attempt, e);
-            } catch (ConnectException | UnknownHostException e) {
-                lastIo = e;
-                if (logger != null) logger.accept(new LogEvent(summary, attempt, -1, e));
-                if (!retryPolicy.retryOnNetwork() || attempt == retryPolicy.maxAttempts()) {
-                    throw new NetworkException(e.getMessage(), summary, attempt, e);
-                }
-                sleep(backoff(attempt, null));
-                continue;
-            } catch (IOException e) {
-                lastIo = e;
-                if (logger != null) logger.accept(new LogEvent(summary, attempt, -1, e));
-                if (!retryPolicy.retryOnNetwork() || attempt == retryPolicy.maxAttempts()) {
-                    throw new NetworkException(e.getMessage(), summary, attempt, e);
-                }
-                sleep(backoff(attempt, null));
-                continue;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new TransportException("interrupted", "INTERRUPTED",
-                        0, null, null, null, null, summary, attempt, e) {};
-            }
-
-            captureRateLimit(response);
-            int status = response.statusCode();
-            String requestId = header(response, "X-Request-Id");
-
-            if (logger != null) logger.accept(new LogEvent(summary, attempt, status, null));
-
-            if (status >= 200 && status < 300) {
-                byte[] body = response.body() == null ? new byte[0] : response.body();
-                return new RawResponse(
-                        status, body,
-                        header(response, "Content-Type"),
-                        header(response, "Content-Disposition"),
-                        requestId);
-            }
-
-            ApiException api = buildApiException(opts, summary, response, requestId, attempt);
-            lastApi = api;
-
-            if (shouldRetry(status, attempt)) {
-                Duration sleepFor = backoff(attempt, retryAfterSeconds(response));
-                sleep(sleepFor);
-                continue;
-            }
-            throw api;
-        }
-
-        if (lastApi != null) throw lastApi;
-        if (lastIo != null) throw new NetworkException("retries exhausted", summary,
-                retryPolicy.maxAttempts(), lastIo);
-        throw new NetworkException("unexpected transport state", summary,
-                retryPolicy.maxAttempts(), null);
+        HttpResponse<byte[]> response = send(opts, summary(opts)).response();
+        return new RawResponse(
+                response.statusCode(), response.body(),
+                header(response, "Content-Type"),
+                header(response, "Content-Disposition"),
+                header(response, "X-Request-Id"));
     }
 
     /** Raw HTTP response body + selected headers; returned by {@link #requestRaw(Options)}. */
@@ -193,14 +127,10 @@ public final class Transport {
     /**
      * Send a request, applying retries / rate-limit awareness / caching.
      *
-     * @return parsed JSON, or a missing {@link com.fasterxml.jackson.databind.JsonNode} on 204.
+     * @return parsed JSON, or a missing {@link com.fasterxml.jackson.databind.JsonNode} for an empty body.
      */
     public JsonNode request(Options opts) {
-        Map<String, String> queryView = opts.query == null ? Map.of() : Map.copyOf(opts.query);
-        RequestSummary summary = new RequestSummary(
-                opts.method, opts.path, queryView,
-                opts.bodyShape, redactBearer(apiKey));
-
+        RequestSummary summary = summary(opts);
         boolean cacheable = "GET".equals(opts.method)
                 && cacheBackend != null
                 && opts.cacheTtl != null
@@ -210,99 +140,120 @@ public final class Transport {
         String cacheKey = cacheable ? cacheKey(opts) : null;
         if (cacheable) {
             Optional<byte[]> hit = cacheBackend.get(cacheKey);
-            if (hit.isPresent()) return Json.parse(hit.get());
+            if (hit.isPresent()) return parse(hit.get(), summary, null, 0);
         }
 
+        Sent sent = send(opts, summary);
+        JsonNode parsed = parse(sent.response().body(), summary, sent.response(), sent.attempts());
+        if (cacheable) {
+            cacheBackend.put(cacheKey, sent.response().body(), opts.cacheTtl);
+        }
+        if (MUTATING_METHODS.contains(opts.method) && cacheBackend != null) {
+            // why: any mutation invalidates GET caches under the same path prefix.
+            cacheBackend.invalidatePrefix("GET " + opts.path);
+        }
+        return parsed;
+    }
+
+    private static JsonNode parse(byte[] body, RequestSummary summary, HttpResponse<?> response, int attempts) {
+        try {
+            return Json.parse(body);
+        } catch (IOException e) {
+            throw new TransportException("the answer is not JSON", TransportException.INVALID_RESPONSE,
+                    response == null ? 0 : response.statusCode(),
+                    response == null ? null : header(response, "X-Request-Id"),
+                    null, null, new String(body, StandardCharsets.UTF_8), summary, attempts, e);
+        }
+    }
+
+    private RequestSummary summary(Options opts) {
+        return new RequestSummary(opts.method, opts.path,
+                opts.query == null ? Map.of() : Map.copyOf(opts.query),
+                opts.bodyShape, redactBearer(apiKey));
+    }
+
+    private record Sent(HttpResponse<byte[]> response, int attempts) {}
+
+    /** Sends until a 2xx answer or a failure that may not be repeated. */
+    private Sent send(Options opts, RequestSummary summary) {
+        boolean mutation = MUTATING_METHODS.contains(opts.method);
+        boolean retrySafe = opts.retrySafe == null ? !mutation : opts.retrySafe;
         String idempotencyKey = opts.idempotencyKey;
-        if (idempotencyKey == null && MUTATING_METHODS.contains(opts.method)) {
+        if (idempotencyKey == null && mutation) {
             idempotencyKey = UUID.randomUUID().toString();
         }
+        HttpRequest httpRequest = build(opts, idempotencyKey);
 
-        IOException lastIo = null;
-        ApiException lastApi = null;
-        for (int attempt = 1; attempt <= retryPolicy.maxAttempts(); attempt++) {
-            HttpRequest httpRequest = build(opts, idempotencyKey);
-            HttpResponse<byte[]> response;
+        for (int attempt = 1; ; attempt++) {
+            TesoteException failure;
+            boolean mayRepeat;
             try {
-                response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofByteArray());
-            } catch (java.net.http.HttpTimeoutException e) {
-                lastIo = e;
-                if (logger != null) logger.accept(new LogEvent(summary, attempt, -1, e));
-                if (!retryPolicy.retryOnNetwork() || attempt == retryPolicy.maxAttempts()) {
-                    throw new TimeoutException("request timed out", summary, attempt, e);
-                }
-                sleep(backoff(attempt, null));
-                continue;
-            } catch (SSLException e) {
-                throw new TlsException("TLS error: " + e.getMessage(), summary, attempt, e);
-            } catch (ConnectException | UnknownHostException e) {
-                lastIo = e;
-                if (logger != null) logger.accept(new LogEvent(summary, attempt, -1, e));
-                if (!retryPolicy.retryOnNetwork() || attempt == retryPolicy.maxAttempts()) {
-                    throw new NetworkException(e.getMessage(), summary, attempt, e);
-                }
-                sleep(backoff(attempt, null));
-                continue;
+                HttpResponse<byte[]> response = exchange(httpRequest);
+                captureRateLimit(response);
+                int status = response.statusCode();
+                if (logger != null) logger.accept(new LogEvent(summary, attempt, status, null));
+                if (status >= 200 && status < 300) return new Sent(response, attempt);
+                failure = buildApiException(summary, response, attempt);
+                mayRepeat = mayRepeat(failure, retrySafe);
             } catch (IOException e) {
-                lastIo = e;
                 if (logger != null) logger.accept(new LogEvent(summary, attempt, -1, e));
-                if (!retryPolicy.retryOnNetwork() || attempt == retryPolicy.maxAttempts()) {
-                    throw new NetworkException(e.getMessage(), summary, attempt, e);
-                }
-                sleep(backoff(attempt, null));
-                continue;
+                failure = transportFailure(e, summary, attempt);
+                mayRepeat = retrySafe && retryPolicy.retryOnNetwork() && !(failure instanceof TlsException);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new TransportException("interrupted", "INTERRUPTED",
                         0, null, null, null, null, summary, attempt, e) {};
             }
-
-            captureRateLimit(response);
-            int status = response.statusCode();
-            String requestId = header(response, "X-Request-Id");
-
-            if (logger != null) logger.accept(new LogEvent(summary, attempt, status, null));
-
-            if (status >= 200 && status < 300) {
-                JsonNode parsed = status == 204
-                        ? Json.MAPPER.missingNode()
-                        : Json.parse(response.body());
-                if (cacheable) {
-                    cacheBackend.put(cacheKey, response.body() == null ? new byte[0] : response.body(),
-                            opts.cacheTtl);
-                }
-                if (MUTATING_METHODS.contains(opts.method) && cacheBackend != null) {
-                    // why: any mutation invalidates GET caches under the same path prefix.
-                    cacheBackend.invalidatePrefix("GET " + opts.path);
-                }
-                return parsed;
-            }
-
-            ApiException api = buildApiException(opts, summary, response, requestId, attempt);
-            lastApi = api;
-
-            if (shouldRetry(status, attempt)) {
-                Duration sleepFor = backoff(attempt, retryAfterSeconds(response));
-                sleep(sleepFor);
-                continue;
-            }
-            throw api;
+            if (!mayRepeat || attempt >= retryPolicy.maxAttempts()) throw failure;
+            sleep(backoff(attempt, failure.retryAfter()));
         }
+    }
 
-        // why: loop only exits via throw on terminal failure or return on success.
-        // Reaching here means retries exhausted on a transient response/network.
-        if (lastApi != null) throw lastApi;
-        if (lastIo != null) throw new NetworkException("retries exhausted", summary,
-                retryPolicy.maxAttempts(), lastIo);
-        throw new NetworkException("unexpected transport state", summary,
-                retryPolicy.maxAttempts(), null);
+    /** One attempt. {@code requestTimeout} runs until the last byte of the body. */
+    private HttpResponse<byte[]> exchange(HttpRequest request) throws IOException, InterruptedException {
+        // why: HttpRequest.timeout ends when the headers are in, so a stalled body would hang.
+        CompletableFuture<HttpResponse<byte[]>> pending =
+                httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+        try {
+            return pending.get(requestTimeout.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            pending.cancel(true);
+            throw new HttpTimeoutException("no complete answer within " + requestTimeout);
+        } catch (InterruptedException e) {
+            pending.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException io) throw io;
+            throw new IOException(e.getCause());
+        }
+    }
+
+    private static TesoteException transportFailure(IOException e, RequestSummary summary, int attempt) {
+        if (e instanceof HttpTimeoutException) {
+            return new TimeoutException("request timed out", summary, attempt, e);
+        }
+        if (e instanceof SSLException) {
+            return new TlsException("TLS error: " + e.getMessage(), summary, attempt, e);
+        }
+        return new NetworkException(e.getMessage(), summary, attempt, e);
+    }
+
+    /**
+     * Whether the request may go again after this answer. {@code retrySafe} says that a
+     * second run changes nothing the first did not.
+     */
+    private static boolean mayRepeat(TesoteException failure, boolean retrySafe) {
+        // why: sending these again at once cannot succeed.
+        if (FINAL_CODES.contains(failure.errorCode())) return false;
+        // why: a 429 is refused before the API does anything, so any request may go again.
+        int status = failure.httpStatus();
+        return status == 429 || retrySafe && (status == 502 || status == 503 || status == 504);
     }
 
     private HttpRequest build(Options opts, String idempotencyKey) {
         URI uri = buildUri(opts);
         HttpRequest.Builder rb = HttpRequest.newBuilder()
                 .uri(uri)
-                .timeout(requestTimeout)
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Accept", "application/json")
                 .header("User-Agent", userAgent);
@@ -318,9 +269,8 @@ public final class Transport {
         if (opts.body != null) {
             body = HttpRequest.BodyPublishers.ofByteArray(opts.body);
         }
-        // why: spec mandates Content-Type: application/json on every
-        // POST/PUT/PATCH (415 otherwise), even if the body is empty.
-        if (JSON_BODY_METHODS.contains(opts.method)) {
+        // why: the API answers 415 to any mutation without it, even if the body is empty.
+        if (MUTATING_METHODS.contains(opts.method)) {
             rb.header("Content-Type", "application/json");
         }
 
@@ -343,11 +293,6 @@ public final class Transport {
             }
         }
         return URI.create(sb.toString());
-    }
-
-    private boolean shouldRetry(int status, int attempt) {
-        if (attempt >= retryPolicy.maxAttempts()) return false;
-        return status == 429 || status == 502 || status == 503 || status == 504;
     }
 
     private Duration backoff(int attempt, Integer retryAfterSeconds) {
@@ -412,12 +357,9 @@ public final class Transport {
         return r.headers().firstValue(name).orElse(null);
     }
 
-    private ApiException buildApiException(Options opts, RequestSummary summary,
-                                            HttpResponse<byte[]> response,
-                                            String requestId, int attempt) {
-        byte[] bytes = response.body() == null ? new byte[0] : response.body();
-        String bodyStr = new String(bytes, StandardCharsets.UTF_8);
-        JsonNode envelope = Json.parse(bytes);
+    private ApiException buildApiException(RequestSummary summary, HttpResponse<byte[]> response, int attempt) {
+        String bodyStr = new String(response.body(), StandardCharsets.UTF_8);
+        JsonNode envelope = Json.parseOrMissing(response.body());
 
         String message = textField(envelope, "error", "HTTP " + response.statusCode());
         String errorCode = textField(envelope, "error_code", null);
@@ -428,7 +370,7 @@ public final class Transport {
         }
 
         return ErrorDispatcher.dispatch(
-                message, errorCode, response.statusCode(), requestId, errorId,
+                message, errorCode, response.statusCode(), header(response, "X-Request-Id"), errorId,
                 retryAfter, bodyStr, summary, attempt, null);
     }
 
@@ -445,14 +387,22 @@ public final class Transport {
                     .sorted(Map.Entry.comparingByKey())
                     .forEach(e -> sb.append(e.getKey()).append('=').append(e.getValue()).append('&'));
         }
-        sb.append("|key=").append(apiKeyHash());
+        sb.append("|scope=").append(cacheScope);
         return sb.toString();
     }
 
-    private String apiKeyHash() {
-        // why: scope cache by API-key hash to avoid cross-tenant bleed without
-        // logging the bearer token itself.
-        return Integer.toHexString(apiKey.hashCode());
+    /**
+     * Hash of the base URL and the whole API key: clients that share a backend never
+     * read each other's answers, and the backend never sees the key.
+     */
+    private static String cacheScope(String baseUrl, String apiKey) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((baseUrl + ' ' + apiKey).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("every Java platform has SHA-256", e);
+        }
     }
 
     static String redactBearer(String key) {
@@ -479,6 +429,12 @@ public final class Transport {
         public String idempotencyKey;
         public Duration cacheTtl;
         public Map<String, String> extraHeaders;
+        /**
+         * Whether the request may be sent again when its answer is lost. Null: yes for a GET,
+         * no for a mutation. The API does not read Idempotency-Key, so a key does not make
+         * a request safe.
+         */
+        public Boolean retrySafe;
 
         public static Options get(String path) {
             Options o = new Options();
@@ -495,6 +451,7 @@ public final class Transport {
 
         public Options cacheTtl(Duration d) { this.cacheTtl = d; return this; }
         public Options idempotencyKey(String k) { this.idempotencyKey = k; return this; }
+        public Options retrySafe(boolean v) { this.retrySafe = v; return this; }
 
         /**
          * Serialize the given POJO as JSON and attach as the request body.

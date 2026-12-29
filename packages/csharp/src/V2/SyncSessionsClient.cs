@@ -9,6 +9,10 @@ namespace Tesote.Sdk.V2;
 /// <summary>v2 sync-sessions resource — list and lookup per account.</summary>
 public sealed class SyncSessionsClient
 {
+    private const int DefaultLimit = 50;
+    // why: the API gives at most this many sessions a page, also when asked for more.
+    private const int MaxLimit = 100;
+
     private readonly Transport _transport;
 
     internal SyncSessionsClient(Transport transport)
@@ -25,16 +29,13 @@ public sealed class SyncSessionsClient
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(accountId);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId) + "/sync_sessions";
-        var query = new QueryBuilder()
-            .Add("limit", limit)
-            .Add("offset", offset)
-            .Add("status", status)
-            .BuildOrNull();
-        var opts = RequestOptions.Get(path);
-        opts.Query = query;
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<SyncSessionListResponse>(node);
+        var operation = new Operation("GET /v2/accounts/{account_id}/sync_sessions", accountId)
+        {
+            Params = new Params().Add("limit", limit).Add("offset", offset).Add("status", status),
+        };
+        var page = await operation.ReadAsync<SyncSessionListResponse>(_transport, "sessions", ct).ConfigureAwait(false);
+        var size = Math.Min(limit ?? DefaultLimit, MaxLimit);
+        return page with { Limit = size, Offset = offset ?? 0, HasMore = page.SyncSessions.Count >= size };
     }
 
     /// <summary>Fetch a single sync session by id.</summary>
@@ -42,10 +43,7 @@ public sealed class SyncSessionsClient
     {
         ArgumentException.ThrowIfNullOrEmpty(accountId);
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId)
-            + "/sync_sessions/" + Uri.EscapeDataString(sessionId);
-        var opts = RequestOptions.Get(path);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<SyncSession>(node);
+        return await new Operation("GET /v2/accounts/{account_id}/sync_sessions/{session_id}", accountId, sessionId)
+            .ReadAsync<SyncSession>(_transport, "id", ct).ConfigureAwait(false);
     }
 }

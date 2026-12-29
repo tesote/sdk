@@ -44,13 +44,7 @@ def test_get_uses_v2_prefix() -> None:
     transport, opener = make_transport(
         [
             ok_response(
-                {
-                    "id": "acct_1",
-                    "name": "Op",
-                    "data": {},
-                    "bank": {},
-                    "legal_entity": {},
-                }
+                {"account": {"id": "acct_1", "name": "Op"}}
             )
         ]
     )

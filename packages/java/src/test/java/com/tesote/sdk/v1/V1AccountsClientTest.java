@@ -58,8 +58,8 @@ class V1AccountsClientTest {
     @Test
     void getReturnsTypedAccount() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"id\":\"a1\",\"name\":\"Bank A\",\"data\":{\"currency\":\"USD\"},"
-                        + "\"bank\":{\"name\":\"Banco Test\"}}"));
+                .setBody("{\"account\":{\"id\":\"a1\",\"name\":\"Bank A\",\"data\":{\"currency\":\"USD\"},"
+                        + "\"bank\":{\"name\":\"Banco Test\"}}}"));
 
         Account acct = client.accounts().get("a1");
         assertEquals("a1", acct.id());

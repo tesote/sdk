@@ -2,7 +2,7 @@
 
 Official PHP client SDK for the [equipo.tesote.com](https://equipo.tesote.com) API.
 
-Status: 0.2.0 — full v1 + v2 surface (35 endpoints) wired with typed model objects and one exception class per `error_code`.
+The v1 and v2 surface with typed model objects and one exception class per `error_code`.
 
 ## Install
 
@@ -44,7 +44,7 @@ new V2Client([
     'apiKey'           => '...',                           // required
     'baseUrl'          => 'https://equipo.tesote.com/api', // default
     'userAgent'        => 'tesote-sdk-php/0.2.0 (php/8.x)', // override for Odoo/SAP connectors
-    'maxAttempts'      => 3,                               // retries on 429/5xx + transient network
+    'maxAttempts'      => 3,                               // 429: every request; 502/503/504, timeouts: only safe ones
     'baseDelayMs'      => 250,
     'maxDelayMs'       => 8000,
     'connectTimeoutMs' => 5000,
@@ -72,6 +72,10 @@ Every exception carries `errorCode`, `httpStatus`, `requestId`, `errorId`, `retr
 ## Polling model
 
 The platform is poll-based for v1/v2. Don't tight-loop — the SDK will surface `RateLimitExceededException` after retries.
+
+## Transaction orders, batches, payment methods
+
+The API no longer has them, and no other endpoints replace them. `$client->transactionOrders`, `$client->batches` and `$client->paymentMethods` stay, and every method throws `EndpointRemovedException` without a request.
 
 ## Tests
 

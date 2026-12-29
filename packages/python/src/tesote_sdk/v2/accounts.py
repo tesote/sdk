@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Optional
 
+from .._operations import call
 from ..models import Account, AccountList, AccountSyncStarted
 from ..transport import Transport
 
 
 class AccountsResource:
     """`/v2/accounts` -- list, get, sync."""
-
-    _PREFIX = "/v2/accounts"
 
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
@@ -25,22 +24,29 @@ class AccountsResource:
         sort: Optional[str] = None,
         cache_ttl: Optional[float] = None,
     ) -> AccountList:
-        query: Dict[str, Any] = {
-            "page": page,
-            "per_page": per_page,
-            "include": include,
-            "sort": sort,
-        }
-        response = self._transport.request("GET", self._PREFIX, query=query, cache_ttl=cache_ttl)
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
+        body = call(
+            self._transport,
+            "GET /v2/accounts",
+            expects="accounts",
+            params={
+                "page": page,
+                "per_page": per_page,
+                "include": include,
+                "sort": sort,
+            },
+            cache_ttl=cache_ttl,
+        )
         return AccountList.from_dict(body)
 
     def get(self, account_id: str, *, cache_ttl: Optional[float] = None) -> Account:
-        response = self._transport.request(
-            "GET", f"{self._PREFIX}/{account_id}", cache_ttl=cache_ttl
+        body = call(
+            self._transport,
+            "GET /v2/accounts/{account_id}",
+            account_id,
+            expects="account",
+            cache_ttl=cache_ttl,
         )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return Account.from_dict(body)
+        return Account.from_dict(body["account"])
 
     def sync(
         self,
@@ -48,14 +54,17 @@ class AccountsResource:
         *,
         idempotency_key: Optional[str] = None,
     ) -> AccountSyncStarted:
-        """POST /v2/accounts/{id}/sync. 202 Accepted; idempotency-key header optional."""
-        response = self._transport.request(
-            "POST",
-            f"{self._PREFIX}/{account_id}/sync",
-            body={},
+        """POST /v2/accounts/{id}/sync -- start a bank sync; read sync_sessions for the outcome.
+
+        It opens a session at the bank, so it is not sent again when its answer is lost.
+        """
+        body = call(
+            self._transport,
+            "POST /v2/accounts/{account_id}/sync",
+            account_id,
+            expects="sync_session_id",
             idempotency_key=idempotency_key,
         )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
         return AccountSyncStarted.from_dict(body)
 
 

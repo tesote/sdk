@@ -8,8 +8,7 @@ RSpec.describe TesoteSdk::V2::SyncSessions do
     it 'returns OffsetPage of SyncSession' do
       stub_request(:get, "#{base_url}/v2/accounts/a_1/sync_sessions")
         .to_return(status: 200,
-                   body: { sync_sessions: [{ id: 'ss_1', status: 'completed', started_at: '2026-04-01' }],
-                           limit: 50, offset: 0, has_more: false }.to_json)
+                   body: { total: 1, sessions: [{ id: 'ss_1', status: 'completed', started_at: '2026-04-01' }] }.to_json)
       page = client.sync_sessions.list('a_1')
       expect(page).to be_a(TesoteSdk::Models::OffsetPage)
       expect(page.items.first).to be_a(TesoteSdk::Models::SyncSession)
@@ -38,9 +37,9 @@ RSpec.describe TesoteSdk::V2::SyncSessions do
   end
 
   describe '#each_page (offset)' do
-    it 'walks until has_more false' do
-      page1 = { sync_sessions: [{ id: 'ss_1' }], limit: 1, offset: 0, has_more: true }.to_json
-      page2 = { sync_sessions: [{ id: 'ss_2' }], limit: 1, offset: 1, has_more: false }.to_json
+    it 'walks until a page is not full' do
+      page1 = { total: 1, sessions: [{ id: 'ss_1' }] }.to_json
+      page2 = { total: 0, sessions: [] }.to_json
       stub_request(:get, %r{/v2/accounts/a_1/sync_sessions})
         .to_return({ status: 200, body: page1 }, { status: 200, body: page2 })
 

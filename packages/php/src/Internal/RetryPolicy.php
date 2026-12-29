@@ -4,45 +4,40 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\Internal;
 
+use Tesote\Sdk\Errors\ApiException;
 use Tesote\Sdk\Http\CurlErrorClassifier;
 use Tesote\Sdk\Http\CurlResult;
 
 /**
- * Decides whether a given response or transport failure should be retried.
+ * Decides whether a request may be sent again after it failed.
+ *
+ * $retrySafe says that a second run changes nothing the first did not. The API
+ * does not read Idempotency-Key, so a key does not make a request safe.
  */
 final class RetryPolicy
 {
     private const MUTATING_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
-    private const RETRIABLE_STATUSES = [429, 502, 503, 504];
+    private const RETRIABLE_STATUSES = [502, 503, 504];
+    /** Sending these again at once cannot succeed. */
+    private const FINAL_CODES = ['QUERY_TIMEOUT', 'SYNC_RATE_LIMIT_EXCEEDED'];
 
     public static function isMutating(string $method): bool
     {
         return in_array($method, self::MUTATING_METHODS, true);
     }
 
-    public static function isRetriableStatus(int $status): bool
+    public static function shouldRetryAnswer(ApiException $error, bool $retrySafe): bool
     {
-        return in_array($status, self::RETRIABLE_STATUSES, true);
-    }
-
-    public static function shouldRetryTransport(CurlResult $result, string $method, ?string $idempotencyKey): bool
-    {
-        // why: docs/architecture/transport.md — never retry POST without idempotency key on read timeout.
-        $isReadTimeout = $result->errno === CURLE_OPERATION_TIMEOUTED;
-        if ($isReadTimeout && self::isMutating($method) && $idempotencyKey === null) {
+        if (in_array($error->errorCode, self::FINAL_CODES, true)) {
             return false;
         }
-        return CurlErrorClassifier::isRetriableErrno($result->errno);
+        // why: a 429 is refused before the API does anything, so any request may go again.
+        return $error->httpStatus === 429
+            || ($retrySafe && in_array($error->httpStatus, self::RETRIABLE_STATUSES, true));
     }
 
-    /**
-     * @param array<string, string> $headers
-     */
-    public static function parseRetryAfter(array $headers): ?int
+    public static function shouldRetryTransport(CurlResult $result, bool $retrySafe): bool
     {
-        if (isset($headers['retry-after']) && is_numeric($headers['retry-after'])) {
-            return (int) $headers['retry-after'];
-        }
-        return null;
+        return $retrySafe && CurlErrorClassifier::isRetriableErrno($result->errno);
     }
 }

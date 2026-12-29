@@ -13,6 +13,7 @@ final class TransactionSearchResult
     public function __construct(
         public readonly array $transactions,
         public readonly int $total,
+        public readonly ?SearchPagination $pagination = null,
     ) {
     }
 
@@ -28,9 +29,12 @@ final class TransactionSearchResult
             }
         }
 
+        $pagination = SearchPagination::fromArray(is_array($data['pagination'] ?? null) ? $data['pagination'] : []);
+
         return new self(
             transactions: $transactions,
-            total: (int) ($data['total'] ?? 0),
+            total: $pagination->totalCount,
+            pagination: $pagination,
         );
     }
 }

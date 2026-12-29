@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\V1;
 
+use Tesote\Sdk\Internal\Operations;
 use Tesote\Sdk\Models\StatusInfo;
 use Tesote\Sdk\Models\WhoAmI;
 use Tesote\Sdk\Transport;
@@ -17,13 +18,11 @@ final class Status
 
     public function check(): StatusInfo
     {
-        $body = $this->transport->request('GET', '/status') ?? [];
-        return StatusInfo::fromArray($body);
+        return StatusInfo::fromArray(Operations::call($this->transport, 'GET /status', expects: 'status'));
     }
 
     public function whoami(): WhoAmI
     {
-        $body = $this->transport->request('GET', '/whoami') ?? [];
-        return WhoAmI::fromArray($body);
+        return WhoAmI::fromArray(Operations::call($this->transport, 'GET /whoami', expects: 'client'));
     }
 }

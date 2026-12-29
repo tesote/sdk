@@ -87,7 +87,8 @@ module TesoteSdk
       extend FromHash
     end
 
-    Counterparty = Struct.new(:id, :name, keyword_init: true) do
+    # The API sends no id with a transaction; external_identifier is your own one.
+    Counterparty = Struct.new(:id, :name, :external_identifier, :email, keyword_init: true) do
       extend FromHash
     end
 
@@ -101,6 +102,7 @@ module TesoteSdk
       :note,
       :external_service_id,
       :running_balance_cents,
+      :description_2,
       keyword_init: true
     ) do
       extend FromHash
@@ -128,6 +130,19 @@ module TesoteSdk
       end
     end
 
+    # The intercompany transfer a movement is one side of.
+    SyncIntercompanyTransfer = Struct.new(
+      :id,
+      :status,
+      :direction,
+      :counterpart_transaction_id,
+      :counterpart_label,
+      :counterpart_bank_name,
+      keyword_init: true
+    ) do
+      extend FromHash
+    end
+
     SyncTransaction = Struct.new(
       :transaction_id,
       :account_id,
@@ -141,21 +156,31 @@ module TesoteSdk
       :pending,
       :category,
       :running_balance_cents,
+      :description_2,
+      :intercompany_transfer,
       keyword_init: true
     ) do
       extend FromHash
+
+      def self.build_field(key, value)
+        key == 'intercompany_transfer' ? SyncIntercompanyTransfer.from_hash(value) : value
+      end
     end
 
     SyncRemoval = Struct.new(:transaction_id, :account_id, keyword_init: true) do
       extend FromHash
     end
 
+    # cursor_used is the position the page was read from; cursor_resolved_from is how the API
+    # found it: explicit, stored, window_anchor or beginning.
     SyncResult = Struct.new(
       :added,
       :modified,
       :removed,
       :next_cursor,
       :has_more,
+      :cursor_used,
+      :cursor_resolved_from,
       keyword_init: true
     ) do
       extend FromHash
@@ -169,20 +194,32 @@ module TesoteSdk
       end
     end
 
+    # The separate sync of the balance: started, in_progress or unavailable.
+    BalanceSync = Struct.new(:status, keyword_init: true) do
+      extend FromHash
+    end
+
+    # balance_sync is nil when the balance comes with the movements.
     SyncStartResult = Struct.new(
       :message,
       :sync_session_id,
       :status,
       :started_at,
+      :balance_sync,
       keyword_init: true
     ) do
       extend FromHash
+
+      def self.build_field(key, value)
+        key == 'balance_sync' ? BalanceSync.from_hash(value) : value
+      end
     end
 
     SyncSessionError = Struct.new(:type, :message, keyword_init: true) do
       extend FromHash
     end
 
+    # Each is nil until it is measured. The API sends the two scores as text.
     SyncSessionPerformance = Struct.new(
       :total_duration,
       :complexity_score,
@@ -190,6 +227,10 @@ module TesoteSdk
       keyword_init: true
     ) do
       extend FromHash
+
+      def self.build_field(key, value)
+        key.end_with?('_score') && !value.nil? ? Float(value) : value
+      end
     end
 
     SyncSession = Struct.new(
@@ -376,7 +417,9 @@ module TesoteSdk
       end
     end
 
-    TransactionList = Struct.new(:transactions, :total, :pagination, keyword_init: true) do
+    # total_capped (v2 only) is true when the count stopped at the API's cap: there are at
+    # least `total` transactions.
+    TransactionList = Struct.new(:transactions, :total, :pagination, :total_capped, keyword_init: true) do
       extend FromHash
 
       def self.build_field(key, value)
@@ -388,23 +431,40 @@ module TesoteSdk
       end
     end
 
-    OffsetPage = Struct.new(:items, :limit, :offset, :has_more, keyword_init: true) do
+    # The API sends the items and `total`, how many are on this page; limit and offset are the
+    # ones of the request. has_more is true when the page is full, so the next can be empty.
+    OffsetPage = Struct.new(:items, :limit, :offset, :has_more, :total, keyword_init: true) do
       extend FromHash
     end
 
-    SearchResult = Struct.new(:transactions, :total, keyword_init: true) do
+    # total_capped is true when the count stopped at the API's cap: there are at least
+    # total_count matches.
+    SearchPagination = Struct.new(:page, :per_page, :total_pages, :total_count, :total_capped, keyword_init: true) do
       extend FromHash
+    end
 
-      def self.build_field(key, value)
-        case key
-        when 'transactions' then Transaction.from_array(value)
-        else value
-        end
+    # total is the same number as pagination.total_count.
+    SearchResult = Struct.new(:transactions, :total, :pagination, keyword_init: true) do
+      def self.from_hash(hash)
+        pagination = SearchPagination.from_hash(hash['pagination'])
+        new(transactions: Transaction.from_array(hash['transactions']),
+            total: pagination.total_count,
+            pagination: pagination)
       end
     end
 
-    BulkAccountResult = Struct.new(:account_id, :transactions, :pagination, keyword_init: true) do
+    # Bulk pages by number, so its pagination has no after_id or before_id; has_more is true
+    # when the page is full, so the last one can be empty. total counts this page,
+    # pagination.total_count all of the account's transactions.
+    BulkAccountResult = Struct.new(:account_id, :transactions, :pagination, :total, keyword_init: true) do
       extend FromHash
+
+      def self.from_hash(hash)
+        result = super
+        page = result.pagination
+        page.has_more = result.transactions.size >= page.per_page
+        result
+      end
 
       def self.build_field(key, value)
         case key
@@ -416,13 +476,8 @@ module TesoteSdk
     end
 
     BulkResult = Struct.new(:bulk_results, keyword_init: true) do
-      extend FromHash
-
-      def self.build_field(key, value)
-        case key
-        when 'bulk_results' then BulkAccountResult.from_array(value)
-        else value
-        end
+      def self.from_hash(hash)
+        new(bulk_results: BulkAccountResult.from_array(hash['results']))
       end
     end
 

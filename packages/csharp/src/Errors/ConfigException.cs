@@ -2,7 +2,7 @@ using System;
 
 namespace Tesote.Sdk.Errors;
 
-/// <summary>Bad SDK configuration; raised at construction.</summary>
+/// <summary>Bad SDK configuration or a bad argument; raised before anything is sent.</summary>
 public sealed class ConfigException : TesoteException
 {
     /// <summary>Construct with a message only.</summary>

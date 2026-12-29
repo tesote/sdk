@@ -44,6 +44,11 @@ var (
 	ErrBankSubmission           = errors.New("tesote: bank submission error")
 	ErrBatchValidation          = errors.New("tesote: batch validation error")
 	ErrInternal                 = errors.New("tesote: internal error")
+	ErrQueryTimeout             = errors.New("tesote: query timeout")
+	ErrForbiddenAccountScope    = errors.New("tesote: forbidden account scope")
+	ErrForbiddenActionScope     = errors.New("tesote: forbidden action scope")
+	ErrInvalidStatus            = errors.New("tesote: invalid status")
+	ErrAccountNotSyncable       = errors.New("tesote: account not syncable")
 )
 
 // RequestSummary is the redacted request snapshot attached to every error.

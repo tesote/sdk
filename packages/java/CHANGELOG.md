@@ -5,6 +5,55 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- The opt-in cache is separate per API key. Please update if one process uses more than
+  one key.
+- A search sends the account, `limit` and `offset` as the API reads them. `limit` and
+  `offset` name a page, so `offset` is a multiple of `limit`; the same holds for bulk.
+  `total` is the total of the search.
+- `bulkResults()` of a bulk fetch and `syncSessions()` of `syncSessions().list` have the
+  rows the API sends, with limit, offset and "has more".
+- Reading one account or one transaction returns the record.
+- `transactions().syncLegacy` takes the account in `SyncRequest.accountId`, which it
+  needs.
+- A request is sent again after 502, 503, 504, a timeout or a lost connection only when
+  a second run changes nothing: reads, bulk, and `transactions().sync` with a cursor of
+  an earlier page. A sync without a cursor, an account sync and any other mutation are
+  sent once. A 429 is repeated for every request.
+- `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
+- A 2xx answer that is not JSON, or that lacks what the call returns, is
+  `TransportException` with the code `INVALID_RESPONSE`, not an empty result.
+- `requestTimeout` runs until the last byte of the body.
+
+### Changed
+
+- An argument the API would ignore throws `ConfigException` before anything is sent:
+  scope and cursors in a search; scope, pages and cursors in an export;
+  `includeRunningBalance(true)` in a sync, which a setting of the workspace decides.
+- `Idempotency-Key` is still sent, for tracing. The API does not read it.
+
+### Added
+
+- Fields `description2`, `externalIdentifier`, `email`, `totalCapped`, `cursorUsed`,
+  `cursorResolvedFrom`, `intercompanyTransfer`, `balanceSync`, the `pagination` of a
+  search and the page numbers of a bulk result. The constructors without them stay.
+- `ListParams.externalServiceId`; `ExportParams.bom`; `BulkRequest.startDate` and
+  `endDate`.
+- Errors `QueryTimeoutException` (a `ServiceUnavailableException`),
+  `InvalidStatusException`, `ForbiddenAccountScopeException`,
+  `ForbiddenActionScopeException`, `AccountNotSyncableException` (an
+  `UnprocessableContentException`).
+- `Transport.Options.retrySafe`, for requests you send through the transport yourself.
+
+### Deprecated
+
+- `transactionOrders()`, `batches()` and `paymentMethods()`: the API no longer has these
+  endpoints, and no others replace them. Every method throws `EndpointRemovedException`
+  without a request.
+
 ## 0.2.0 - 2026-04-28
 
 ### Added

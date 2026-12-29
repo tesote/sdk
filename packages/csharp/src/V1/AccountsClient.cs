@@ -9,8 +9,6 @@ namespace Tesote.Sdk.V1;
 /// <summary>v1 Accounts resource: list and get.</summary>
 public sealed class AccountsClient
 {
-    private const string BasePath = "/v1/accounts";
-
     private readonly Transport _transport;
 
     internal AccountsClient(Transport transport)
@@ -26,27 +24,23 @@ public sealed class AccountsClient
         string? sort = null,
         CancellationToken ct = default)
     {
-        var query = new QueryBuilder()
-            .Add("page", page)
-            .Add("per_page", perPage)
-            .Add("include", include)
-            .Add("sort", sort)
-            .BuildOrNull();
-
-        var opts = RequestOptions.Get(BasePath);
-        opts.Query = query;
-        opts.CacheTtl = TimeSpan.FromMinutes(1);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<AccountListResponse>(node);
+        var operation = new Operation("GET /v1/accounts")
+        {
+            Params = new Params()
+                .Add("page", page)
+                .Add("per_page", perPage)
+                .Add("include", include)
+                .Add("sort", sort),
+            CacheTtl = TimeSpan.FromMinutes(1),
+        };
+        return await operation.ReadAsync<AccountListResponse>(_transport, "accounts", ct).ConfigureAwait(false);
     }
 
     /// <summary>Fetch a single account by id.</summary>
     public async Task<Account> GetAsync(string accountId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(accountId);
-        var opts = RequestOptions.Get(BasePath + "/" + Uri.EscapeDataString(accountId));
-        opts.CacheTtl = TimeSpan.FromMinutes(5);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<Account>(node);
+        var operation = new Operation("GET /v1/accounts/{account_id}", accountId) { CacheTtl = TimeSpan.FromMinutes(5) };
+        return await operation.ReadFromAsync<Account>(_transport, "account", ct).ConfigureAwait(false);
     }
 }

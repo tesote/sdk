@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\Models;
 
-/** SyncSession (one row from /v2/accounts/{id}/sync_sessions). */
+/**
+ * One sync of an account at the bank.
+ *
+ * accountsCount is only sent by get(); it is 0 in a list.
+ */
 final class SyncSession
 {
     /**
-     * @param array{type: string, message: string}|null                                          $error
-     * @param array{total_duration: float, complexity_score: float, sync_speed_score: float}|null $performance
+     * @param array{type: string, message: string}|null $error
+     * @param array{total_duration: ?float, complexity_score: ?float, sync_speed_score: ?float}|null $performance
      */
     public function __construct(
         public readonly string $id,
@@ -38,9 +42,9 @@ final class SyncSession
         $performance = null;
         if (is_array($data['performance'] ?? null)) {
             $performance = [
-                'total_duration' => (float) ($data['performance']['total_duration'] ?? 0.0),
-                'complexity_score' => (float) ($data['performance']['complexity_score'] ?? 0.0),
-                'sync_speed_score' => (float) ($data['performance']['sync_speed_score'] ?? 0.0),
+                'total_duration' => self::number($data['performance']['total_duration'] ?? null),
+                'complexity_score' => self::number($data['performance']['complexity_score'] ?? null),
+                'sync_speed_score' => self::number($data['performance']['sync_speed_score'] ?? null),
             ];
         }
 
@@ -54,5 +58,11 @@ final class SyncSession
             error: $error,
             performance: $performance,
         );
+    }
+
+    /** The API sends the scores as text. */
+    private static function number(mixed $value): ?float
+    {
+        return is_numeric($value) ? (float) $value : null;
     }
 }

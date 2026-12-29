@@ -2,6 +2,60 @@
 
 All notable changes to this SDK are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- The opt-in cache is separate per API key. Please update if one process uses more than
+  one key.
+- A search sends the account, `limit` and `offset` as the API reads them. `limit` and
+  `offset` name a page, so `offset` is a multiple of `limit`; the same holds for bulk.
+  `total` is the total of the search.
+- `BulkResults` of a bulk fetch and `SyncSessions` of `SyncSessions.List` have the rows
+  the API sends, with limit, offset and "has more".
+- Reading one account or one transaction returns the record.
+- `Transactions.SyncLegacy` takes the account in `SyncOptions.AccountID`, which it
+  needs.
+- A request is sent again after 502, 503, 504, a timeout or a lost connection only when
+  a second run changes nothing: reads, bulk, and `Transactions.Sync` with a cursor of an
+  earlier page. A sync without a cursor, an account sync and any other mutation are sent
+  once. A 429 is repeated for every request.
+- `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
+- A 2xx answer that is not JSON, or that lacks what the call returns, is an `*APIError`
+  with the code `DECODE_ERROR`, not an empty result.
+- A call without a deadline in its context gets 30 seconds per attempt, unless
+  `Options.HTTPClient` is your own.
+- The numbers in `SyncPerformance` are `*float64`: the API sends null until they are
+  measured.
+- A cache hit fills `Out`.
+- Every mutation has a `Content-Type`, also without a body; `Accounts.Sync` works.
+- A timeout while the body is read matches `ErrTimeout`.
+
+### Changed
+
+- An argument the API would ignore returns `*ConfigError` before anything is sent: scope
+  and cursors in a search; scope, pages and cursors in an export;
+  `IncludeRunningBalance: true` in a sync, which a setting of the workspace decides.
+- `Idempotency-Key` is still sent, for tracing. The API does not read it.
+
+### Added
+
+- Fields `Description2`, `ExternalIdentifier`, `Email`, `TotalCapped`, `CursorUsed`,
+  `CursorResolvedFrom`, `IntercompanyTransfer`, `BalanceSync`, the `Pagination` of a
+  search and the page numbers of a bulk result.
+- `TransactionsFilter.ExternalServiceID`; `ExportOptions.BOM`; `BulkOptions.StartDate`
+  and `EndDate`.
+- Errors `ErrQueryTimeout` (also matches `ErrServiceUnavailable`), `ErrInvalidStatus`,
+  `ErrForbiddenAccountScope`, `ErrForbiddenActionScope`, `ErrAccountNotSyncable` (also
+  matches `ErrUnprocessableContent`), each with its typed error.
+- `RequestOptions.RetrySafe`, for requests you send through the transport yourself.
+
+### Deprecated
+
+- `TransactionOrders`, `Batches` and `PaymentMethods`: the API no longer has these
+  endpoints, and no others replace them. Every method returns `*EndpointRemovedError`
+  without a request.
+
 ## 0.2.0 - 2026-04-28
 
 ### Added

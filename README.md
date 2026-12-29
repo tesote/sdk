@@ -52,8 +52,8 @@ const accounts = await tesote.accounts.list()
 from tesote_sdk import V2Client
 
 tesote = V2Client(api_key=os.environ["TESOTE_API_KEY"])
-for account in tesote.accounts.list_all():
-    print(account.id, account.balance)
+for account in tesote.accounts.list().accounts:
+    print(account.id, account.name)
 ```
 
 **Ruby** ([`tesote-sdk`](https://rubygems.org/gems/tesote-sdk))
@@ -62,16 +62,19 @@ for account in tesote.accounts.list_all():
 require 'tesote_sdk'
 
 tesote = TesoteSdk::V2::Client.new(api_key: ENV.fetch('TESOTE_API_KEY'))
-tesote.accounts.list.each { |a| puts a.id }
+tesote.accounts.list.accounts.each { |a| puts a.id }
 ```
 
 **Go** ([`github.com/tesote/sdk/go`](https://pkg.go.dev/github.com/tesote/sdk/go))
 
 ```go
-import tesote "github.com/tesote/sdk/go/v2"
+import (
+    tesote "github.com/tesote/sdk/go"
+    v2 "github.com/tesote/sdk/go/v2"
+)
 
-c := tesote.New(tesote.Config{APIKey: os.Getenv("TESOTE_API_KEY")})
-accounts, _ := c.Accounts.List(ctx, nil)
+client, err := tesote.NewClient(tesote.Options{APIKey: os.Getenv("TESOTE_API_KEY")})
+accounts, err := v2.New(client).Accounts.List(ctx, v2.AccountsListOptions{})
 ```
 
 **PHP** ([`tesote/sdk`](https://packagist.org/packages/tesote/sdk))
@@ -96,6 +99,7 @@ var accounts = tesote.accounts().list();
 
 ```csharp
 using Tesote.Sdk;
+using Tesote.Sdk.V2;
 
 var tesote = new V2Client(new ClientOptions { ApiKey = Environment.GetEnvironmentVariable("TESOTE_API_KEY")! });
 var accounts = await tesote.Accounts.ListAsync();
@@ -106,7 +110,7 @@ var accounts = await tesote.Accounts.ListAsync();
 ## What you get
 
 - **Versioned clients side-by-side** — `V1Client`, `V2Client` from the same import. Pick per call site, mix in one process. Old versions never get removed.
-- **Transport-level reliability** — automatic retries with backoff + jitter, rate-limit-aware throttling, opt-in response caching, idempotency keys for mutations.
+- **Transport-level reliability** — retries with backoff + jitter for every request that is safe to repeat, rate-limit awareness, opt-in response caching per API key.
 - **Typed errors with full context** — one class per `error_code`, every error carries `request_id`, `http_status`, `retry_after`, `response_body`. Catch the narrow type you care about; ignore the rest.
 - **Cursor pagination** — `list()` for one page, `listAll()` for an iterator. Mutation-mid-iteration surfaces a typed `MutationDuringPaginationError`, not silent corruption.
 
@@ -117,9 +121,11 @@ var accounts = await tesote.Accounts.ListAsync();
 | Version | Adds |
 |---------|------|
 | **v1** | Accounts, transactions (read-only) |
-| **v2** | + sync sessions, transaction orders, batches, payment methods, bulk + search |
+| **v2** | + sync, sync sessions, export, bulk + search |
 
 Both ship from every SDK. Back-compat is permanent.
+
+The API no longer has transaction orders, batches and payment methods. Their clients stay, and every method raises `EndpointRemovedError` without a request.
 
 ---
 
@@ -139,7 +145,7 @@ Get a key from your Tesote workspace settings. The SDK never persists it; it liv
 import { RateLimitExceededError, WorkspaceSuspendedError } from '@tesote.com/sdk'
 
 try {
-  await tesote.transactions.bulk(items)
+  await tesote.transactions.bulk({ account_ids: ['ACCOUNT_ID'] })
 } catch (e) {
   if (e instanceof RateLimitExceededError) {
     console.log(`retry in ${e.retryAfter}s; req ${e.requestId}`)

@@ -93,15 +93,14 @@ RSpec.describe TesoteSdk::V2::Transactions do
       stub_request(:post, "#{base_url}/v2/transactions/sync")
         .to_return(status: 200, body: { added: [], modified: [], removed: [], next_cursor: nil,
                                         has_more: false }.to_json)
-      expect(client.transactions.sync_legacy).to be_a(TesoteSdk::Models::SyncResult)
+      expect(client.transactions.sync_legacy(account_id: 'a_1')).to be_a(TesoteSdk::Models::SyncResult)
     end
   end
 
   describe '#get' do
     it 'returns Transaction' do
       stub_request(:get, "#{base_url}/v2/transactions/t_1")
-        .to_return(status: 200, body: { id: 't_1', status: 'posted', data: {},
-                                        transaction_categories: [] }.to_json)
+        .to_return(status: 200, body: { transaction: { id: 't_1', status: 'posted', data: {} } }.to_json)
       expect(client.transactions.get('t_1')).to be_a(TesoteSdk::Models::Transaction)
     end
 
@@ -114,8 +113,8 @@ RSpec.describe TesoteSdk::V2::Transactions do
 
   describe '#bulk' do
     it 'POSTs to /transactions/bulk and parses BulkResult' do
-      payload = { bulk_results: [{ account_id: 'a_1', transactions: [],
-                                   pagination: { has_more: false } }] }
+      payload = { results: [{ account_id: 'a_1', transactions: [],
+                              pagination: { current_page: 1, per_page: 50 } }] }
       stub_request(:post, "#{base_url}/v2/transactions/bulk")
         .with(body: hash_including('account_ids' => ['a_1']))
         .to_return(status: 200, body: payload.to_json)
@@ -140,12 +139,12 @@ RSpec.describe TesoteSdk::V2::Transactions do
     it 'returns SearchResult' do
       stub_request(:get, "#{base_url}/v2/transactions/search")
         .with(query: hash_including('q' => 'cafe'))
-        .to_return(status: 200, body: { transactions: [], total: 0 }.to_json)
+        .to_return(status: 200, body: { transactions: [], pagination: { total_count: 0 } }.to_json)
       result = client.transactions.search(q: 'cafe')
       expect(result).to be_a(TesoteSdk::Models::SearchResult)
     end
 
-    it 'raises ArgumentError when q is missing' do
+    it 'raises ArgumentError without q or a filter' do
       expect { client.transactions.search }.to raise_error(ArgumentError)
     end
   end

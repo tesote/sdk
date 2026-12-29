@@ -65,13 +65,14 @@ End-user documentation and API reference live at `https://www.tesote.com/docs/sd
 - Vendor API snapshots into `spec/`. Never import an upstream OpenAPI document during a build.
 - Ship `V1Client` and `V2Client` side by side. v1 remains supported after v2 ships. Removing or renaming a public symbol is breaking.
 - Expose only client-facing, API-key-authenticated endpoints. Never add internal admin or session-cookie endpoints.
+- Name parameters and response fields as `spec/` has them. A resource method goes through the operations table of its SDK, never straight to the transport with a path; `bin/check_parity.py` fails on a name the API does not have.
 - Keep one resource module per resource. Resource clients marshal parameters, call transport, and deserialize to typed language-native models. Never return raw maps, hashes, or dictionaries.
 - Preserve wire casing on the wire and use the public model casing idiomatic to each language.
 
 ### Transport and errors
 
-- Keep a swappable transport separate from thin resource clients. Transport alone owns pagination, retry with exponential backoff and jitter, rate-limit awareness, ETag and cache-control caching, opt-in TTL caching, mutation idempotency keys, and request-id propagation.
-- Send only `Authorization: Bearer <api_key>` for authentication. POST, PUT, and PATCH requests require `Content-Type: application/json`.
+- Keep a swappable transport separate from thin resource clients. Transport alone owns pagination, retry with exponential backoff and jitter, rate-limit awareness, ETag and cache-control caching, opt-in TTL caching, idempotency keys (the API does not read them), and request-id propagation. Repeat only a request that is safe to repeat: see [transport.md](docs/architecture/transport.md#retries).
+- Send only `Authorization: Bearer <api_key>` for authentication. Every mutation requires `Content-Type: application/json`.
 - Use typed errors, one class per API `error_code`. Never collapse API errors into a generic `ApiError` or expose underlying transport exceptions.
 - Every API error includes `error_code`, `message`, `http_status`, `request_id`, `retry_after`, `response_body`, and a redacted method-plus-path request summary. Never expose bearer credentials.
 - Respect `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After`, and `X-Request-Id`. Map exhausted retry budgets to `RateLimitExceededError`.

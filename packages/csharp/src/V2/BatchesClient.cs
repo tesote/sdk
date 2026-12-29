@@ -2,19 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Tesote.Sdk.Internal;
+using Tesote.Sdk.Errors;
 using Tesote.Sdk.Models;
 
 namespace Tesote.Sdk.V2;
 
-/// <summary>v2 batches resource — atomic creation of multiple orders + bulk lifecycle.</summary>
+/// <summary>Every method throws <see cref="EndpointRemovedException"/>.</summary>
+[Obsolete("The API no longer has these endpoints: every method throws EndpointRemovedException.")]
 public sealed class BatchesClient
 {
-    private readonly Transport _transport;
-
-    internal BatchesClient(Transport transport)
+    internal BatchesClient()
     {
-        _transport = transport;
     }
 
     /// <summary>Single order entry inside a batch create payload.</summary>
@@ -36,95 +34,43 @@ public sealed class BatchesClient
         public IDictionary<string, object?>? Metadata { get; set; }
     }
 
-    /// <summary>Create a new batch of transaction orders for an account.</summary>
-    public async Task<BatchCreateResponse> CreateAsync(
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
+    public Task<BatchCreateResponse> CreateAsync(
         string accountId,
         IReadOnlyList<BatchOrderInput> orders,
         string? idempotencyKey = null,
         CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(accountId);
-        ArgumentNullException.ThrowIfNull(orders);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId) + "/batches";
-        var serialized = new List<Dictionary<string, object?>>(orders.Count);
-        foreach (var o in orders)
-        {
-            serialized.Add(new Dictionary<string, object?>
-            {
-                ["destination_payment_method_id"] = o.DestinationPaymentMethodId,
-                ["beneficiary"] = o.Beneficiary,
-                ["amount"] = o.Amount,
-                ["currency"] = o.Currency,
-                ["description"] = o.Description,
-                ["scheduled_for"] = o.ScheduledFor,
-                ["metadata"] = o.Metadata,
-            });
-        }
-        var body = new Dictionary<string, object?> { ["orders"] = serialized };
-        var opts = Requests.Json("POST", path, body, idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<BatchCreateResponse>(node);
-    }
+        => Task.FromException<BatchCreateResponse>(Removed("CreateAsync"));
 
-    /// <summary>Fetch the summary view for a batch.</summary>
-    public async Task<BatchSummary> GetAsync(string accountId, string batchId, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(accountId);
-        ArgumentException.ThrowIfNullOrEmpty(batchId);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId)
-            + "/batches/" + Uri.EscapeDataString(batchId);
-        var opts = RequestOptions.Get(path);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<BatchSummary>(node);
-    }
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
+    public Task<BatchSummary> GetAsync(string accountId, string batchId, CancellationToken ct = default)
+        => Task.FromException<BatchSummary>(Removed("GetAsync"));
 
-    /// <summary>Approve every draft order in a batch.</summary>
-    public async Task<BatchApproveResponse> ApproveAsync(
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
+    public Task<BatchApproveResponse> ApproveAsync(
         string accountId,
         string batchId,
         string? idempotencyKey = null,
         CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(accountId);
-        ArgumentException.ThrowIfNullOrEmpty(batchId);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId)
-            + "/batches/" + Uri.EscapeDataString(batchId) + "/approve";
-        var opts = Requests.Json("POST", path, body: null, idempotencyKey: idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<BatchApproveResponse>(node);
-    }
+        => Task.FromException<BatchApproveResponse>(Removed("ApproveAsync"));
 
-    /// <summary>Submit every approved order in a batch.</summary>
-    public async Task<BatchSubmitResponse> SubmitAsync(
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
+    public Task<BatchSubmitResponse> SubmitAsync(
         string accountId,
         string batchId,
         string? token = null,
         string? idempotencyKey = null,
         CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(accountId);
-        ArgumentException.ThrowIfNullOrEmpty(batchId);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId)
-            + "/batches/" + Uri.EscapeDataString(batchId) + "/submit";
-        var body = new Dictionary<string, object?> { ["token"] = token };
-        var opts = Requests.Json("POST", path, body, idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<BatchSubmitResponse>(node);
-    }
+        => Task.FromException<BatchSubmitResponse>(Removed("SubmitAsync"));
 
-    /// <summary>Cancel every cancellable order in a batch.</summary>
-    public async Task<BatchCancelResponse> CancelAsync(
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
+    public Task<BatchCancelResponse> CancelAsync(
         string accountId,
         string batchId,
         string? idempotencyKey = null,
         CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(accountId);
-        ArgumentException.ThrowIfNullOrEmpty(batchId);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId)
-            + "/batches/" + Uri.EscapeDataString(batchId) + "/cancel";
-        var opts = Requests.Json("POST", path, body: null, idempotencyKey: idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<BatchCancelResponse>(node);
-    }
+        => Task.FromException<BatchCancelResponse>(Removed("CancelAsync"));
+
+    private static EndpointRemovedException Removed(string method)
+        => new($"Batches.{method}: the API no longer has this endpoint, and no other replaces it");
 }

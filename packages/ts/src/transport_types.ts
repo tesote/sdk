@@ -74,7 +74,19 @@ export interface RequestOptions {
   query?: Record<string, string | number | boolean | null | undefined>;
   body?: unknown;
   headers?: Record<string, string>;
+  /**
+   * Sent as `Idempotency-Key`, for tracing. The API does not deduplicate by it, so it does not
+   * make a request safe to repeat; see `retrySafe`.
+   */
   idempotencyKey?: string;
+  /**
+   * True when sending the request twice changes nothing on the server. Only such a request is
+   * sent again after a timeout, a lost connection, 502, 503 or 504. Default: true for a read
+   * (GET, HEAD), false for the rest.
+   */
+  retrySafe?: boolean;
+  /** `text` returns the body as it came. `auto` (default) parses a JSON one. */
+  responseType?: 'auto' | 'text';
   cache?: CacheOptions | false;
   /** Override for read timeout on this single call. */
   readTimeout?: number;

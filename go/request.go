@@ -19,11 +19,16 @@ var mutatingMethods = map[string]struct{}{
 
 // RequestOptions tunes a single transport call.
 type RequestOptions struct {
-	Query          map[string]string
-	Body           any
+	Query map[string]string
+	Body  any
+	// IdempotencyKey is sent as a header, for tracing. The API does not
+	// deduplicate by it, so it does not make a request safe to repeat.
 	IdempotencyKey string
-	CacheTTL       time.Duration
-	ExtraHeaders   map[string]string
+	// RetrySafe says that sending this mutation twice changes nothing on the
+	// server, so it may go out again when its answer is lost. Reads always may.
+	RetrySafe    bool
+	CacheTTL     time.Duration
+	ExtraHeaders map[string]string
 	// Out, if non-nil and the response is 2xx, decodes the JSON response into it.
 	Out any
 }
@@ -60,24 +65,23 @@ func (c *Client) buildURL(path string, query map[string]string) (string, error) 
 	return full + "?" + values.Encode(), nil
 }
 
-func (c *Client) applyHeaders(req *http.Request, method, idemKey string, extra map[string]string, hasBody bool) {
+func (c *Client) applyHeaders(req *http.Request, call *exchange) {
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
-	if hasBody {
+	if _, isMutating := mutatingMethods[call.method]; isMutating {
+		// why: the API answers 415 to a mutation without it, an empty one included
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", call.idempotencyKey)
 	}
-	if _, isMutating := mutatingMethods[method]; isMutating && idemKey != "" {
-		req.Header.Set("Idempotency-Key", idemKey)
-	}
-	for k, v := range extra {
+	for k, v := range call.headers {
 		req.Header.Set(k, v)
 	}
 }
 
 func (c *Client) cacheKey(method, fullURL string) string {
-	// why: include method + URL; URL already contains sorted query from buildURL.
-	return method + " " + fullURL
+	// why: the URL holds the base URL and the sorted query from buildURL
+	return method + " " + fullURL + " " + c.cacheScope
 }
 
 func (c *Client) newIdempotencyKey() (string, error) {

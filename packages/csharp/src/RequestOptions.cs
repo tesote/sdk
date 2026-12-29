@@ -15,7 +15,7 @@ public sealed class RequestOptions
     /// <summary>Optional query parameters; null means none.</summary>
     public IReadOnlyDictionary<string, string>? Query { get; set; }
 
-    /// <summary>Optional UTF-8 request body. Triggers <c>Content-Type: application/json</c>.</summary>
+    /// <summary>Optional UTF-8 request body, sent as <c>application/json</c>.</summary>
     public byte[]? Body { get; set; }
 
     /// <summary>Optional shape descriptor for error summaries (no PII).</summary>
@@ -23,6 +23,12 @@ public sealed class RequestOptions
 
     /// <summary>Caller-supplied idempotency key; auto-generated for mutations when null.</summary>
     public string? IdempotencyKey { get; set; }
+
+    /// <summary>
+    /// Whether the request may be sent again when its answer is lost. Null: yes for a read, no for a
+    /// mutation. The API does not read Idempotency-Key, so a key does not make a request safe.
+    /// </summary>
+    public bool? RetrySafe { get; set; }
 
     /// <summary>Opt-in TTL for the response cache. Null disables caching.</summary>
     public TimeSpan? CacheTtl { get; set; }

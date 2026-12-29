@@ -5,8 +5,10 @@ Endpoints: `/v1/accounts/{id}/transactions`, `/v1/transactions/{id}`.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, Optional
+from typing import Iterator, Optional
 
+from .._operations import call
+from .._pagination import follow_cursor
 from ..models import Transaction, TransactionList
 from ..transport import Transport
 
@@ -31,22 +33,22 @@ class TransactionsResource:
         cache_ttl: Optional[float] = None,
     ) -> TransactionList:
         """GET /v1/accounts/{id}/transactions."""
-        query: Dict[str, Any] = {
-            "start_date": start_date,
-            "end_date": end_date,
-            "scope": scope,
-            "page": page,
-            "per_page": per_page,
-            "transactions_after_id": transactions_after_id,
-            "transactions_before_id": transactions_before_id,
-        }
-        response = self._transport.request(
-            "GET",
-            f"/v1/accounts/{account_id}/transactions",
-            query=query,
+        body = call(
+            self._transport,
+            "GET /v1/accounts/{account_id}/transactions",
+            account_id,
+            expects="transactions",
+            params={
+                "start_date": start_date,
+                "end_date": end_date,
+                "scope": scope,
+                "page": page,
+                "per_page": per_page,
+                "transactions_after_id": transactions_after_id,
+                "transactions_before_id": transactions_before_id,
+            },
             cache_ttl=cache_ttl,
         )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
         return TransactionList.from_dict(body)
 
     def iter_for_account(
@@ -58,35 +60,30 @@ class TransactionsResource:
         scope: Optional[str] = None,
         per_page: Optional[int] = None,
     ) -> Iterator[Transaction]:
-        """Iterate every transaction for the account, following the cursor.
+        """Iterate every transaction for the account, following the cursor."""
 
-        Stops when the server signals ``has_more=False`` or returns an empty page.
-        """
-        after: Optional[str] = None
-        while True:
-            page = self.list_for_account(
+        def fetch(after_id: Optional[str], _before_id: Optional[str]) -> TransactionList:
+            return self.list_for_account(
                 account_id,
                 start_date=start_date,
                 end_date=end_date,
                 scope=scope,
                 per_page=per_page,
-                transactions_after_id=after,
+                transactions_after_id=after_id,
             )
-            if not page.transactions:
-                return
-            yield from page.transactions
-            cursor = page.pagination
-            if cursor is None or not cursor.has_more or not cursor.after_id:
-                return
-            after = cursor.after_id
+
+        return follow_cursor(fetch)
 
     def get(self, transaction_id: str, *, cache_ttl: Optional[float] = None) -> Transaction:
         """GET /v1/transactions/{id}."""
-        response = self._transport.request(
-            "GET", f"/v1/transactions/{transaction_id}", cache_ttl=cache_ttl
+        body = call(
+            self._transport,
+            "GET /v1/transactions/{transaction_id}",
+            transaction_id,
+            expects="transaction",
+            cache_ttl=cache_ttl,
         )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return Transaction.from_dict(body)
+        return Transaction.from_dict(body["transaction"])
 
 
 __all__ = ["TransactionsResource"]

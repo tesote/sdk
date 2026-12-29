@@ -4,7 +4,14 @@
  * Kept private to keep transport.ts under the 500 LOC budget.
  */
 
-import { NetworkError, type TimeoutError, TlsError } from './errors.js';
+import {
+  type ApiError,
+  NetworkError,
+  QueryTimeoutError,
+  SyncRateLimitExceededError,
+  type TimeoutError,
+  TlsError,
+} from './errors.js';
 import type { RateLimitSnapshot, RetryPolicy } from './transport_types.js';
 
 export const SDK_VERSION = '0.2.0';
@@ -72,6 +79,19 @@ export function backoffDelay(attempt: number, policy: RetryPolicy): number {
   return Math.floor(Math.random() * capped);
 }
 
+/**
+ * Whether the same request may go out again after an error status.
+ *
+ * 429 means the API refused the request before acting on it. After 502, 503 and 504 it may have
+ * acted, so only a request that is safe to repeat goes again. Two codes never clear within a
+ * backoff: a query too heavy for the server, and the per-account sync limit.
+ */
+export function mayRetryStatus(err: ApiError, policy: RetryPolicy, retrySafe: boolean): boolean {
+  if (err instanceof QueryTimeoutError || err instanceof SyncRateLimitExceededError) return false;
+  if (err.httpStatus === null || !policy.retryOn.has(err.httpStatus)) return false;
+  return retrySafe || err.httpStatus === 429;
+}
+
 export function buildQueryString(
   query: Record<string, string | number | boolean | null | undefined> | undefined,
 ): string {
@@ -115,52 +135,4 @@ export function bodyShape(body: unknown): string | undefined {
   if (Array.isArray(body)) return `array(${body.length})`;
   if (typeof body === 'object') return `object(${Object.keys(body as object).length} keys)`;
   return typeof body;
-}
-
-const SDK_ERROR_NAMES = new Set([
-  'TesoteError',
-  'ApiError',
-  'UnauthorizedError',
-  'ApiKeyRevokedError',
-  'WorkspaceSuspendedError',
-  'AccountDisabledError',
-  'HistorySyncForbiddenError',
-  'NotFoundError',
-  'AccountNotFoundError',
-  'TransactionNotFoundError',
-  'SyncSessionNotFoundError',
-  'PaymentMethodNotFoundError',
-  'TransactionOrderNotFoundError',
-  'BatchNotFoundError',
-  'BankConnectionNotFoundError',
-  'MutationDuringPaginationError',
-  'InvalidOrderStateError',
-  'SyncInProgressError',
-  'UnprocessableContentError',
-  'InvalidDateRangeError',
-  'InvalidCursorError',
-  'InvalidCountError',
-  'InvalidLimitError',
-  'InvalidQueryError',
-  'MissingDateRangeError',
-  'BankSubmissionError',
-  'ValidationError',
-  'BatchValidationError',
-  'RateLimitExceededError',
-  'SyncRateLimitExceededError',
-  'ServiceUnavailableError',
-  'BankUnderMaintenanceError',
-  'InternalServerError',
-  'TransportError',
-  'NetworkError',
-  'TimeoutError',
-  'TlsError',
-  'ConfigError',
-  'EndpointRemovedError',
-]);
-
-export function isTypedSdkError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  // why: avoid an import cycle with errors.ts; check by name (set in TesoteError).
-  return SDK_ERROR_NAMES.has(err.name);
 }

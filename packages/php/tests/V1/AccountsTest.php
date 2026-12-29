@@ -56,7 +56,7 @@ final class AccountsTest extends TestCaseBase
 
     public function testGetReturnsAccount(): void
     {
-        $this->enqueueOk([
+        $this->enqueueOk(['account' => [
             'id' => 'acct-1',
             'name' => 'Savings',
             'data' => ['currency' => 'VES'],
@@ -64,7 +64,7 @@ final class AccountsTest extends TestCaseBase
             'legal_entity' => null,
             'tesote_created_at' => '2026-01-01T00:00:00Z',
             'tesote_updated_at' => '2026-04-01T00:00:00Z',
-        ]);
+        ]]);
         $client = new Client(['transport' => $this->makeTransport()]);
         $account = $client->accounts->get('acct-1');
 

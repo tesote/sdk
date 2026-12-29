@@ -26,6 +26,8 @@ final class SyncTransaction
         public readonly bool $pending,
         public readonly array $category,
         public readonly ?int $runningBalanceCents,
+        public readonly ?string $description2 = null,
+        public readonly ?SyncIntercompanyTransfer $intercompanyTransfer = null,
     ) {
     }
 
@@ -53,6 +55,10 @@ final class SyncTransaction
             pending: (bool) ($data['pending'] ?? false),
             category: $category,
             runningBalanceCents: isset($data['running_balance_cents']) ? (int) $data['running_balance_cents'] : null,
+            description2: isset($data['description_2']) ? (string) $data['description_2'] : null,
+            intercompanyTransfer: is_array($data['intercompany_transfer'] ?? null)
+                ? SyncIntercompanyTransfer::fromArray($data['intercompany_transfer'])
+                : null,
         );
     }
 }

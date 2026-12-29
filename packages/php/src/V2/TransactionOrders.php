@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\V2;
 
+use Tesote\Sdk\Errors\EndpointRemovedException;
 use Tesote\Sdk\Models\TransactionOrder;
 use Tesote\Sdk\Models\TransactionOrderList;
 use Tesote\Sdk\Transport;
 
-/** v2 transaction orders: list, get, create, submit, cancel. */
+/**
+ * The API no longer has these endpoints. Every method throws EndpointRemovedException.
+ *
+ * @deprecated
+ */
 final class TransactionOrders
 {
-    public function __construct(private readonly Transport $transport)
+    // @phpstan-ignore constructor.unusedParameter (the signature stays as it was)
+    public function __construct(Transport $transport)
     {
     }
 
@@ -27,21 +33,12 @@ final class TransactionOrders
      */
     public function listForAccount(string $accountId, array $query = []): TransactionOrderList
     {
-        $body = $this->transport->request(
-            'GET',
-            '/v2/accounts/' . rawurlencode($accountId) . '/transaction_orders',
-            $query,
-        ) ?? [];
-        return TransactionOrderList::fromArray($body);
+        throw new EndpointRemovedException('transactionOrders->listForAccount');
     }
 
     public function get(string $accountId, string $orderId): TransactionOrder
     {
-        $body = $this->transport->request(
-            'GET',
-            '/v2/accounts/' . rawurlencode($accountId) . '/transaction_orders/' . rawurlencode($orderId),
-        ) ?? [];
-        return TransactionOrder::fromArray($body);
+        throw new EndpointRemovedException('transactionOrders->get');
     }
 
     /**
@@ -58,38 +55,16 @@ final class TransactionOrders
      */
     public function create(string $accountId, array $order, ?string $idempotencyKey = null): TransactionOrder
     {
-        $body = $this->transport->request(
-            'POST',
-            '/v2/accounts/' . rawurlencode($accountId) . '/transaction_orders',
-            null,
-            ['transaction_order' => $order],
-            ['idempotencyKey' => $idempotencyKey],
-        ) ?? [];
-        return TransactionOrder::fromArray($body);
+        throw new EndpointRemovedException('transactionOrders->create');
     }
 
     public function submit(string $accountId, string $orderId, ?string $token = null, ?string $idempotencyKey = null): TransactionOrder
     {
-        $payload = $token !== null ? ['token' => $token] : (object) [];
-        $body = $this->transport->request(
-            'POST',
-            '/v2/accounts/' . rawurlencode($accountId) . '/transaction_orders/' . rawurlencode($orderId) . '/submit',
-            null,
-            (array) $payload,
-            ['idempotencyKey' => $idempotencyKey],
-        ) ?? [];
-        return TransactionOrder::fromArray($body);
+        throw new EndpointRemovedException('transactionOrders->submit');
     }
 
     public function cancel(string $accountId, string $orderId, ?string $idempotencyKey = null): TransactionOrder
     {
-        $body = $this->transport->request(
-            'POST',
-            '/v2/accounts/' . rawurlencode($accountId) . '/transaction_orders/' . rawurlencode($orderId) . '/cancel',
-            null,
-            [],
-            ['idempotencyKey' => $idempotencyKey],
-        ) ?? [];
-        return TransactionOrder::fromArray($body);
+        throw new EndpointRemovedException('transactionOrders->cancel');
     }
 }

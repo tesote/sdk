@@ -22,6 +22,7 @@ final class TransactionData
         public readonly ?string $note,
         public readonly ?string $externalServiceId,
         public readonly ?int $runningBalanceCents,
+        public readonly ?string $description2 = null,
     ) {
     }
 
@@ -40,6 +41,7 @@ final class TransactionData
             note: isset($data['note']) ? (string) $data['note'] : null,
             externalServiceId: isset($data['external_service_id']) ? (string) $data['external_service_id'] : null,
             runningBalanceCents: isset($data['running_balance_cents']) ? (int) $data['running_balance_cents'] : null,
+            description2: isset($data['description_2']) ? (string) $data['description_2'] : null,
         );
     }
 }

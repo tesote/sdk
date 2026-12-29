@@ -1,4 +1,5 @@
 import type { Account, AccountListResponse, PageBasedPagination } from '../models/account.js';
+import { call } from '../operations.js';
 import type { Transport } from '../transport.js';
 
 export type { Account, AccountListResponse, PageBasedPagination };
@@ -14,11 +15,10 @@ export class V1AccountsClient {
   constructor(private readonly transport: Transport) {}
 
   async list(params: AccountListParams = {}): Promise<AccountListResponse> {
-    const res = await this.transport.request<AccountListResponse>({
-      method: 'GET',
-      path: '/v1/accounts',
-      query: { ...params },
-      cache: { ttl: 60 },
+    const res = await call<AccountListResponse>(this.transport, 'GET /v1/accounts', {
+      params,
+      expects: 'accounts',
+      cacheTtl: 60,
     });
     return res.data;
   }
@@ -38,11 +38,11 @@ export class V1AccountsClient {
   }
 
   async get(id: string): Promise<Account> {
-    const res = await this.transport.request<Account>({
-      method: 'GET',
-      path: `/v1/accounts/${encodeURIComponent(id)}`,
-      cache: { ttl: 300 },
+    const res = await call<{ account: Account }>(this.transport, 'GET /v1/accounts/{accountId}', {
+      ids: [id],
+      expects: 'account',
+      cacheTtl: 300,
     });
-    return res.data;
+    return res.data.account;
   }
 }

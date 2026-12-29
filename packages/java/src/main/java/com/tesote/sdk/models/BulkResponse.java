@@ -6,11 +6,27 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record BulkResponse(@JsonProperty("bulk_results") List<BulkResult> bulkResults) {
+public record BulkResponse(@JsonProperty("results") List<BulkResult> bulkResults) {
+    /** {@code total} counts this page, {@code pagination().totalCount()} all of the account's transactions. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record BulkResult(
             @JsonProperty("account_id") String accountId,
             @JsonProperty("transactions") List<Transaction> transactions,
-            @JsonProperty("pagination") CursorPagination pagination
-    ) {}
+            @JsonProperty("pagination") CursorPagination pagination,
+            @JsonProperty("total") Integer total
+    ) {
+        /** Without {@code total}. */
+        public BulkResult(String accountId, List<Transaction> transactions, CursorPagination pagination) {
+            this(accountId, transactions, pagination, null);
+        }
+
+        /** With {@code pagination().hasMore()} set: a full page is the sign that there is another. */
+        public BulkResult withHasMore() {
+            CursorPagination p = pagination;
+            // why: total_count is capped by the API, so it cannot tell.
+            boolean full = p.perPage() != null && transactions.size() >= p.perPage();
+            return new BulkResult(accountId, transactions, new CursorPagination(full, p.perPage(),
+                    p.afterId(), p.beforeId(), p.currentPage(), p.totalPages(), p.totalCount()), total);
+        }
+    }
 }

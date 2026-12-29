@@ -122,6 +122,21 @@ public final class ErrorDispatcher {
             case "WEBHOOK_NOT_FOUND" -> new WebhookNotFoundException(
                     message, code, httpStatus, requestId, errorId, retryAfter,
                     responseBody, requestSummary, attempts, cause);
+            case "QUERY_TIMEOUT" -> new QueryTimeoutException(
+                    message, code, httpStatus, requestId, errorId, retryAfter,
+                    responseBody, requestSummary, attempts, cause);
+            case "INVALID_STATUS" -> new InvalidStatusException(
+                    message, code, httpStatus, requestId, errorId, retryAfter,
+                    responseBody, requestSummary, attempts, cause);
+            case "FORBIDDEN_ACCOUNT_SCOPE" -> new ForbiddenAccountScopeException(
+                    message, code, httpStatus, requestId, errorId, retryAfter,
+                    responseBody, requestSummary, attempts, cause);
+            case "FORBIDDEN_ACTION_SCOPE" -> new ForbiddenActionScopeException(
+                    message, code, httpStatus, requestId, errorId, retryAfter,
+                    responseBody, requestSummary, attempts, cause);
+            case "ACCOUNT_NOT_SYNCABLE" -> new AccountNotSyncableException(
+                    message, code, httpStatus, requestId, errorId, retryAfter,
+                    responseBody, requestSummary, attempts, cause);
             default -> {
                 // why: 503 with no envelope code is the documented "pause mode"
                 // signal — surface it as ServiceUnavailableException so callers

@@ -2,15 +2,15 @@ package v2
 
 import (
 	"context"
-	"strconv"
 
 	tesote "github.com/tesote/sdk/go"
 )
 
 // PaymentMethodsService groups v2 payment-method endpoints.
-type PaymentMethodsService struct {
-	client *tesote.Client
-}
+//
+// Deprecated: the API no longer has them. Every method returns a
+// *tesote.EndpointRemovedError.
+type PaymentMethodsService struct{}
 
 // PaymentMethodsListOptions tunes GET /v2/payment_methods.
 type PaymentMethodsListOptions struct {
@@ -22,56 +22,14 @@ type PaymentMethodsListOptions struct {
 	Verified       *bool
 }
 
-func (o PaymentMethodsListOptions) query() map[string]string {
-	q := map[string]string{}
-	if o.Limit > 0 {
-		q["limit"] = strconv.Itoa(o.Limit)
-	}
-	if o.Offset > 0 {
-		q["offset"] = strconv.Itoa(o.Offset)
-	}
-	if o.MethodType != "" {
-		q["method_type"] = o.MethodType
-	}
-	if o.Currency != "" {
-		q["currency"] = o.Currency
-	}
-	if o.CounterpartyID != "" {
-		q["counterparty_id"] = o.CounterpartyID
-	}
-	if o.Verified != nil {
-		if *o.Verified {
-			q["verified"] = "true"
-		} else {
-			q["verified"] = "false"
-		}
-	}
-	return q
+// List returns a *tesote.EndpointRemovedError.
+func (*PaymentMethodsService) List(_ context.Context, _ PaymentMethodsListOptions) (*tesote.PaymentMethodListResponse, error) {
+	return nil, removed("PaymentMethods.List")
 }
 
-// List lists payment methods. GET /v2/payment_methods.
-func (s *PaymentMethodsService) List(ctx context.Context, opts PaymentMethodsListOptions) (*tesote.PaymentMethodListResponse, error) {
-	out := &tesote.PaymentMethodListResponse{}
-	_, err := s.client.Do(ctx, "GET", pathPrefix+"/payment_methods", tesote.RequestOptions{
-		Query: opts.query(),
-		Out:   out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// Get fetches a single payment method. GET /v2/payment_methods/{id}.
-func (s *PaymentMethodsService) Get(ctx context.Context, id string) (*tesote.PaymentMethod, error) {
-	out := &tesote.PaymentMethod{}
-	_, err := s.client.Do(ctx, "GET", pathPrefix+"/payment_methods/"+id, tesote.RequestOptions{
-		Out: out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+// Get returns a *tesote.EndpointRemovedError.
+func (*PaymentMethodsService) Get(_ context.Context, _ string) (*tesote.PaymentMethod, error) {
+	return nil, removed("PaymentMethods.Get")
 }
 
 // PaymentMethodCounterpartyInput is the inline counterparty block on create.
@@ -95,34 +53,14 @@ type PaymentMethodMutateOptions struct {
 	IdempotencyKey string
 }
 
-// Create creates a payment method. POST /v2/payment_methods.
-func (s *PaymentMethodsService) Create(ctx context.Context, opts PaymentMethodMutateOptions) (*tesote.PaymentMethod, error) {
-	body := map[string]any{"payment_method": opts.Input}
-	out := &tesote.PaymentMethod{}
-	_, err := s.client.Do(ctx, "POST", pathPrefix+"/payment_methods", tesote.RequestOptions{
-		Body:           body,
-		IdempotencyKey: opts.IdempotencyKey,
-		Out:            out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+// Create returns a *tesote.EndpointRemovedError.
+func (*PaymentMethodsService) Create(_ context.Context, _ PaymentMethodMutateOptions) (*tesote.PaymentMethod, error) {
+	return nil, removed("PaymentMethods.Create")
 }
 
-// Update partially updates a payment method. PATCH /v2/payment_methods/{id}.
-func (s *PaymentMethodsService) Update(ctx context.Context, id string, opts PaymentMethodMutateOptions) (*tesote.PaymentMethod, error) {
-	body := map[string]any{"payment_method": opts.Input}
-	out := &tesote.PaymentMethod{}
-	_, err := s.client.Do(ctx, "PATCH", pathPrefix+"/payment_methods/"+id, tesote.RequestOptions{
-		Body:           body,
-		IdempotencyKey: opts.IdempotencyKey,
-		Out:            out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+// Update returns a *tesote.EndpointRemovedError.
+func (*PaymentMethodsService) Update(_ context.Context, _ string, _ PaymentMethodMutateOptions) (*tesote.PaymentMethod, error) {
+	return nil, removed("PaymentMethods.Update")
 }
 
 // PaymentMethodDeleteOptions tunes idempotency for Delete.
@@ -130,10 +68,7 @@ type PaymentMethodDeleteOptions struct {
 	IdempotencyKey string
 }
 
-// Delete soft-deletes a payment method. DELETE /v2/payment_methods/{id}.
-func (s *PaymentMethodsService) Delete(ctx context.Context, id string, opts PaymentMethodDeleteOptions) error {
-	_, err := s.client.Do(ctx, "DELETE", pathPrefix+"/payment_methods/"+id, tesote.RequestOptions{
-		IdempotencyKey: opts.IdempotencyKey,
-	})
-	return err
+// Delete returns a *tesote.EndpointRemovedError.
+func (*PaymentMethodsService) Delete(_ context.Context, _ string, _ PaymentMethodDeleteOptions) error {
+	return removed("PaymentMethods.Delete")
 }

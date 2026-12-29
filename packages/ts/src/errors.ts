@@ -88,6 +88,10 @@ export class ApiKeyRevokedError extends ApiError {}
 export class WorkspaceSuspendedError extends ApiError {}
 export class AccountDisabledError extends ApiError {}
 export class HistorySyncForbiddenError extends ApiError {}
+/** The API key is not allowed to read this account. */
+export class ForbiddenAccountScopeError extends ApiError {}
+/** The API key is not allowed to do this. */
+export class ForbiddenActionScopeError extends ApiError {}
 
 // 404
 export class NotFoundError extends ApiError {}
@@ -113,10 +117,14 @@ export class InvalidLimitError extends ApiError {}
 export class InvalidQueryError extends ApiError {}
 export class MissingDateRangeError extends ApiError {}
 export class BankSubmissionError extends ApiError {}
+/** The account has no bank connection that can be synced. */
+export class AccountNotSyncableError extends UnprocessableContentError {}
 
 // 400
 export class ValidationError extends ApiError {}
 export class BatchValidationError extends ApiError {}
+/** `status` is not one of the values the API lists in the message. */
+export class InvalidStatusError extends ApiError {}
 
 // 429
 export class RateLimitExceededError extends ApiError {}
@@ -125,6 +133,8 @@ export class SyncRateLimitExceededError extends ApiError {}
 // 503
 export class ServiceUnavailableError extends ApiError {}
 export class BankUnderMaintenanceError extends ApiError {}
+/** The query took too long on the server. Narrow it: the same one will not do better. */
+export class QueryTimeoutError extends ServiceUnavailableError {}
 
 // 500
 export class InternalServerError extends ApiError {}
@@ -135,7 +145,7 @@ export class NetworkError extends TransportError {}
 export class TimeoutError extends TransportError {}
 export class TlsError extends TransportError {}
 
-/** Bad SDK config; raised at client construction. */
+/** Bad SDK config or a bad argument; raised before anything is sent. */
 export class ConfigError extends TesoteError {}
 
 /** Method exists in the SDK but the upstream endpoint is gone in this API version. */
@@ -160,6 +170,8 @@ const ERROR_CODE_MAP: Record<string, ApiErrorCtor> = {
   WORKSPACE_SUSPENDED: WorkspaceSuspendedError,
   ACCOUNT_DISABLED: AccountDisabledError,
   HISTORY_SYNC_FORBIDDEN: HistorySyncForbiddenError,
+  FORBIDDEN_ACCOUNT_SCOPE: ForbiddenAccountScopeError,
+  FORBIDDEN_ACTION_SCOPE: ForbiddenActionScopeError,
   // 404
   ACCOUNT_NOT_FOUND: AccountNotFoundError,
   TRANSACTION_NOT_FOUND: TransactionNotFoundError,
@@ -181,14 +193,17 @@ const ERROR_CODE_MAP: Record<string, ApiErrorCtor> = {
   INVALID_QUERY: InvalidQueryError,
   MISSING_DATE_RANGE: MissingDateRangeError,
   BANK_SUBMISSION_ERROR: BankSubmissionError,
+  ACCOUNT_NOT_SYNCABLE: AccountNotSyncableError,
   // 400
   VALIDATION_ERROR: ValidationError,
   BATCH_VALIDATION_ERROR: BatchValidationError,
+  INVALID_STATUS: InvalidStatusError,
   // 429
   RATE_LIMIT_EXCEEDED: RateLimitExceededError,
   SYNC_RATE_LIMIT_EXCEEDED: SyncRateLimitExceededError,
   // 503
   BANK_UNDER_MAINTENANCE: BankUnderMaintenanceError,
+  QUERY_TIMEOUT: QueryTimeoutError,
   // 500
   INTERNAL_ERROR: InternalServerError,
 };

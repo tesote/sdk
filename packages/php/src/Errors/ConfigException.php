@@ -7,7 +7,7 @@ namespace Tesote\Sdk\Errors;
 use RuntimeException;
 
 /**
- * Bad SDK config detected at construction. Raised before any HTTP call.
+ * Bad SDK config or a bad argument. Raised before anything is sent.
  *
  * Intentionally not a TesoteException: it predates the request lifecycle,
  * so the request-summary / attempts fields aren't meaningful.

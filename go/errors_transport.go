@@ -44,7 +44,8 @@ func (e *TLSError) Unwrap() error { return e.Cause }
 // Is satisfies errors.Is for the ErrTLS sentinel.
 func (e *TLSError) Is(target error) bool { return target == ErrTLS }
 
-// ConfigError is raised at client construction for bad SDK config.
+// ConfigError is raised for bad SDK config and for a bad argument, before
+// anything is sent.
 type ConfigError struct {
 	Field   string
 	Message string
@@ -73,7 +74,7 @@ func (e *EndpointRemovedError) Error() string {
 	if e.Replacement != "" {
 		return fmt.Sprintf("tesote: %s removed; use %s", e.Method, e.Replacement)
 	}
-	return fmt.Sprintf("tesote: %s removed", e.Method)
+	return fmt.Sprintf("tesote: %s: the API no longer has this endpoint, and no other replaces it", e.Method)
 }
 
 // Is satisfies errors.Is for the ErrEndpointRemoved sentinel.

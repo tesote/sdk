@@ -2,10 +2,10 @@ package v1
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	tesote "github.com/tesote/sdk/go"
+	"github.com/tesote/sdk/go/internal/api"
 )
 
 // TransactionsService groups v1 transaction endpoints.
@@ -24,39 +24,26 @@ type TransactionsListOptions struct {
 	TransactionsBeforeID string
 }
 
-func (o TransactionsListOptions) query() map[string]string {
-	q := map[string]string{}
-	if o.StartDate != "" {
-		q["start_date"] = o.StartDate
-	}
-	if o.EndDate != "" {
-		q["end_date"] = o.EndDate
-	}
-	if o.Scope != "" {
-		q["scope"] = o.Scope
-	}
-	if o.Page > 0 {
-		q["page"] = strconv.Itoa(o.Page)
-	}
-	if o.PerPage > 0 {
-		q["per_page"] = strconv.Itoa(o.PerPage)
-	}
-	if o.TransactionsAfterID != "" {
-		q["transactions_after_id"] = o.TransactionsAfterID
-	}
-	if o.TransactionsBeforeID != "" {
-		q["transactions_before_id"] = o.TransactionsBeforeID
-	}
-	return q
+func (o TransactionsListOptions) params() api.Params {
+	p := api.Params{}
+	p.Text("start_date", o.StartDate)
+	p.Text("end_date", o.EndDate)
+	p.Text("scope", o.Scope)
+	p.Number("page", o.Page)
+	p.Number("per_page", o.PerPage)
+	p.Text("transactions_after_id", o.TransactionsAfterID)
+	p.Text("transactions_before_id", o.TransactionsBeforeID)
+	return p
 }
 
 // ListForAccount lists transactions for an account. GET /v1/accounts/{id}/transactions.
 func (s *TransactionsService) ListForAccount(ctx context.Context, accountID string, opts TransactionsListOptions) (*tesote.TransactionListResponse, error) {
 	out := &tesote.TransactionListResponse{}
-	_, err := s.client.Do(ctx, "GET", pathPrefix+"/accounts/"+accountID+"/transactions", tesote.RequestOptions{
-		Query: opts.query(),
-		Out:   out,
-	})
+	_, err := api.Call(ctx, s.client, "GET /v1/accounts/{account_id}/transactions", api.Options{
+		Params:  opts.params(),
+		Expects: "transactions",
+		Out:     out,
+	}, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -65,13 +52,16 @@ func (s *TransactionsService) ListForAccount(ctx context.Context, accountID stri
 
 // Get fetches a single transaction. GET /v1/transactions/{id}.
 func (s *TransactionsService) Get(ctx context.Context, id string) (*tesote.Transaction, error) {
-	out := &tesote.Transaction{}
-	_, err := s.client.Do(ctx, "GET", pathPrefix+"/transactions/"+id, tesote.RequestOptions{
-		Out:      out,
+	var out struct {
+		Transaction *tesote.Transaction `json:"transaction"`
+	}
+	_, err := api.Call(ctx, s.client, "GET /v1/transactions/{transaction_id}", api.Options{
+		Expects:  "transaction",
+		Out:      &out,
 		CacheTTL: 5 * time.Minute,
-	})
+	}, id)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return out.Transaction, nil
 }

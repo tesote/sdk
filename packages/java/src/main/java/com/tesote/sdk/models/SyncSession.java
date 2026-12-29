@@ -3,6 +3,10 @@ package com.tesote.sdk.models;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+/**
+ * One sync of an account at the bank. {@code accountsCount} is only sent for a
+ * single session; it is null in a list.
+ */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record SyncSession(
         @JsonProperty("id") String id,

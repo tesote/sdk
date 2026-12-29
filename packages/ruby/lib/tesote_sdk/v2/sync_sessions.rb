@@ -1,21 +1,29 @@
 module TesoteSdk
   module V2
     class SyncSessions
+      DEFAULT_LIMIT = 50
+      # The API gives at most this many sessions a page, also when asked for more.
+      MAX_LIMIT = 100
+
       def initialize(transport)
         @transport = transport
       end
 
-      # GET /v2/accounts/{id}/sync_sessions
+      # GET /v2/accounts/{id}/sync_sessions, newest first.
       def list(account_id, query = {}, opts: {})
         raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
 
-        body = @transport.request('GET', "accounts/#{account_id}/sync_sessions", query: query, opts: opts)
-        items_raw = (body && body['sync_sessions']) || []
+        body = Operations.call(@transport, 'GET /v2/accounts/{account_id}/sync_sessions', account_id,
+                               expects: 'sessions', params: query, opts: opts)
+        sessions = Models::SyncSession.from_array(body['sessions'])
+        page = query.compact.transform_keys(&:to_sym)
+        limit = [page.fetch(:limit, DEFAULT_LIMIT).to_i, MAX_LIMIT].min
         Models::OffsetPage.new(
-          items: Models::SyncSession.from_array(items_raw),
-          limit: body && body['limit'],
-          offset: body && body['offset'],
-          has_more: body && body['has_more']
+          items: sessions,
+          limit: limit,
+          offset: page.fetch(:offset, 0).to_i,
+          has_more: sessions.size >= limit,
+          total: body['total']
         )
       end
 
@@ -34,7 +42,8 @@ module TesoteSdk
         raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
         raise ArgumentError, 'session_id is required' if session_id.nil? || session_id.to_s.empty?
 
-        body = @transport.request('GET', "accounts/#{account_id}/sync_sessions/#{session_id}", opts: opts)
+        body = Operations.call(@transport, 'GET /v2/accounts/{account_id}/sync_sessions/{session_id}',
+                               account_id, session_id, expects: 'id', opts: opts)
         Models::SyncSession.from_hash(body)
       end
     end

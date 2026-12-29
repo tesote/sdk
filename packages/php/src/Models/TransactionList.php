@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\Models;
 
-/** Response from GET /v1/accounts/{id}/transactions and GET /v2/accounts/{id}/transactions. */
+/**
+ * Response from GET /v1/accounts/{id}/transactions and GET /v2/accounts/{id}/transactions.
+ *
+ * With totalCapped (v2) there are more transactions than total.
+ */
 final class TransactionList
 {
     /**
@@ -14,6 +18,7 @@ final class TransactionList
         public readonly int $total,
         public readonly array $transactions,
         public readonly CursorPagination $pagination,
+        public readonly bool $totalCapped = false,
     ) {
     }
 
@@ -34,6 +39,7 @@ final class TransactionList
             total: (int) ($data['total'] ?? 0),
             transactions: $transactions,
             pagination: CursorPagination::fromArray($pagination),
+            totalCapped: (bool) ($data['total_capped'] ?? false),
         );
     }
 }

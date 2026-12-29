@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -7,7 +6,9 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,6 +43,9 @@ public sealed class Transport : IAsyncDisposable, IDisposable
     private readonly bool _ownsHttpClient;
     private readonly string _apiKey;
     private readonly string _baseUrl;
+    // why: a hash of the base URL and the whole API key. Clients that share a backend never
+    // read each other's answers, and the backend never sees the key.
+    private readonly string _cacheScope;
     private readonly string _userAgent;
     private readonly RetryPolicy _retryPolicy;
     private readonly ICacheBackend? _cacheBackend;
@@ -69,6 +73,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
             throw new ConfigException($"baseUrl is not a valid absolute URL: {resolvedBase}");
         }
         _baseUrl = TrimTrailingSlash(resolvedBase);
+        _cacheScope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_baseUrl + " " + _apiKey)));
 
         _userAgent = options.UserAgent ?? DefaultUserAgent();
         _retryPolicy = options.RetryPolicy ?? RetryPolicy.Defaults;
@@ -107,156 +112,28 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(options);
         ThrowIfDisposed();
 
-        var summary = RequestSummary.Create(
-            options.Method, options.Path, options.Query,
-            options.BodyShape, RedactBearer(_apiKey));
-
-        var cacheable = string.Equals(options.Method, "GET", StringComparison.OrdinalIgnoreCase)
-            && _cacheBackend is not null
-            && options.CacheTtl is { Ticks: > 0 };
-
-        string? cacheKey = cacheable ? BuildCacheKey(options) : null;
-        if (cacheable && cacheKey is not null)
+        var summary = Summarize(options);
+        var cache = options.CacheTtl is { Ticks: > 0 } && string.Equals(options.Method, "GET", StringComparison.OrdinalIgnoreCase)
+            ? _cacheBackend
+            : null;
+        var cacheKey = cache is null ? string.Empty : BuildCacheKey(options);
+        if (cache?.Get(cacheKey) is { } hit)
         {
-            var hit = _cacheBackend!.Get(cacheKey);
-            if (hit is not null)
-            {
-                return Json.Parse(hit);
-            }
+            return Parse(hit, 0, null, summary, 0);
         }
 
-        var idempotencyKey = options.IdempotencyKey;
-        if (idempotencyKey is null && MutatingMethods.Contains(options.Method))
+        var (response, body, attempts) = await SendAsync(options, summary, cancellationToken).ConfigureAwait(false);
+        using (response)
         {
-            idempotencyKey = Guid.NewGuid().ToString();
+            var parsed = Parse(body, (int)response.StatusCode, FirstHeader(response, "X-Request-Id"), summary, attempts);
+            cache?.Put(cacheKey, body, options.CacheTtl!.Value);
+            if (MutatingMethods.Contains(options.Method))
+            {
+                // why: any mutation invalidates GET caches under the same path prefix.
+                _cacheBackend?.InvalidatePrefix("GET " + options.Path);
+            }
+            return parsed;
         }
-
-        Exception? lastTransport = null;
-        ApiException? lastApi = null;
-
-        for (var attempt = 1; attempt <= _retryPolicy.MaxAttempts; attempt++)
-        {
-            using var request = BuildRequest(options, idempotencyKey);
-            HttpResponseMessage? response = null;
-            byte[]? body = null;
-            try
-            {
-                response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                    .ConfigureAwait(false);
-                body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                response?.Dispose();
-                lastTransport = ex;
-                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
-                if (!_retryPolicy.RetryOnNetwork || attempt == _retryPolicy.MaxAttempts)
-                {
-                    throw new TesoteTimeoutException("request timed out", summary, attempt, ex);
-                }
-                await Task.Delay(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                response?.Dispose();
-                throw;
-            }
-            catch (AuthenticationException ex)
-            {
-                response?.Dispose();
-                throw new TlsException("TLS error: " + ex.Message, summary, attempt, ex);
-            }
-            catch (HttpRequestException ex) when (IsTlsError(ex))
-            {
-                response?.Dispose();
-                throw new TlsException("TLS error: " + ex.Message, summary, attempt, ex);
-            }
-            catch (HttpRequestException ex)
-            {
-                response?.Dispose();
-                lastTransport = ex;
-                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
-                if (!_retryPolicy.RetryOnNetwork || attempt == _retryPolicy.MaxAttempts)
-                {
-                    throw new NetworkException(ex.Message, summary, attempt, ex);
-                }
-                await Task.Delay(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-            catch (IOException ex)
-            {
-                response?.Dispose();
-                lastTransport = ex;
-                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
-                if (!_retryPolicy.RetryOnNetwork || attempt == _retryPolicy.MaxAttempts)
-                {
-                    throw new NetworkException(ex.Message, summary, attempt, ex);
-                }
-                await Task.Delay(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-            catch (SocketException ex)
-            {
-                response?.Dispose();
-                lastTransport = ex;
-                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
-                if (!_retryPolicy.RetryOnNetwork || attempt == _retryPolicy.MaxAttempts)
-                {
-                    throw new NetworkException(ex.Message, summary, attempt, ex);
-                }
-                await Task.Delay(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-
-            using (response)
-            {
-                CaptureRateLimit(response);
-                var status = (int)response.StatusCode;
-                var requestId = FirstHeader(response, "X-Request-Id");
-
-                _logger?.Invoke(new LogEvent(summary, attempt, status, null));
-
-                if (status >= 200 && status < 300)
-                {
-                    var parsed = body is null || body.Length == 0
-                        ? null
-                        : Json.Parse(body);
-                    if (cacheable && cacheKey is not null && _cacheBackend is not null)
-                    {
-                        _cacheBackend.Put(cacheKey, body ?? Array.Empty<byte>(), options.CacheTtl!.Value);
-                    }
-                    if (MutatingMethods.Contains(options.Method) && _cacheBackend is not null)
-                    {
-                        // why: any mutation invalidates GET caches under the same path prefix.
-                        _cacheBackend.InvalidatePrefix("GET " + options.Path);
-                    }
-                    return parsed;
-                }
-
-                var api = BuildApiException(summary, response, body, requestId, attempt);
-                lastApi = api;
-
-                if (ShouldRetry(status, attempt))
-                {
-                    var sleepFor = Backoff(attempt, RetryAfterSeconds(response));
-                    await Task.Delay(sleepFor, cancellationToken).ConfigureAwait(false);
-                    continue;
-                }
-                throw api;
-            }
-        }
-
-        // why: loop only exits via throw on terminal failure or return on success.
-        if (lastApi is not null)
-        {
-            throw lastApi;
-        }
-        if (lastTransport is not null)
-        {
-            throw new NetworkException("retries exhausted", summary, _retryPolicy.MaxAttempts, lastTransport);
-        }
-        throw new NetworkException("unexpected transport state", summary, _retryPolicy.MaxAttempts, null);
     }
 
     /// <summary>
@@ -269,125 +146,108 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(options);
         ThrowIfDisposed();
 
-        var summary = RequestSummary.Create(
-            options.Method, options.Path, options.Query,
-            options.BodyShape, RedactBearer(_apiKey));
-
-        var idempotencyKey = options.IdempotencyKey;
-        if (idempotencyKey is null && MutatingMethods.Contains(options.Method))
+        var (response, body, _) = await SendAsync(options, Summarize(options), cancellationToken).ConfigureAwait(false);
+        using (response)
         {
-            idempotencyKey = Guid.NewGuid().ToString();
+            return new RawResponse(
+                body,
+                response.Content.Headers.ContentType?.ToString() ?? "application/octet-stream",
+                response.Content.Headers.ContentDisposition?.ToString(),
+                FirstHeader(response, "X-Request-Id"),
+                (int)response.StatusCode);
         }
+    }
 
-        Exception? lastTransport = null;
-        ApiException? lastApi = null;
-
-        for (var attempt = 1; attempt <= _retryPolicy.MaxAttempts; attempt++)
+    private static JsonNode? Parse(byte[] body, int status, string? requestId, RequestSummary summary, int attempts)
+    {
+        try
         {
+            return body.Length == 0 ? null : JsonNode.Parse(body);
+        }
+        catch (JsonException ex)
+        {
+            throw new TransportException(
+                "the answer is not JSON", TransportException.InvalidResponse, status, requestId, null, null,
+                Encoding.UTF8.GetString(body), summary, attempts, ex);
+        }
+    }
+
+    private RequestSummary Summarize(RequestOptions options) => RequestSummary.Create(
+        options.Method, options.Path, options.Query, options.BodyShape, RedactBearer(_apiKey));
+
+    /// <summary>Sends until a 2xx answer or a failure that may not be repeated.</summary>
+    private async Task<(HttpResponseMessage Response, byte[] Body, int Attempts)> SendAsync(
+        RequestOptions options, RequestSummary summary, CancellationToken cancellationToken)
+    {
+        var mutation = MutatingMethods.Contains(options.Method);
+        var retrySafe = options.RetrySafe ?? !mutation;
+        var idempotencyKey = options.IdempotencyKey ?? (mutation ? Guid.NewGuid().ToString() : null);
+
+        for (var attempt = 1; ; attempt++)
+        {
+            TesoteException failure;
+            bool mayRepeat;
             using var request = BuildRequest(options, idempotencyKey);
-            HttpResponseMessage? response = null;
-            byte[]? body = null;
             try
             {
-                response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                    .ConfigureAwait(false);
-                body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                response?.Dispose();
-                lastTransport = ex;
-                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
-                if (!_retryPolicy.RetryOnNetwork || attempt == _retryPolicy.MaxAttempts)
-                {
-                    throw new TesoteTimeoutException("request timed out", summary, attempt, ex);
-                }
-                await Task.Delay(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                response?.Dispose();
-                throw;
-            }
-            catch (HttpRequestException ex) when (IsTlsError(ex))
-            {
-                response?.Dispose();
-                throw new TlsException("TLS error: " + ex.Message, summary, attempt, ex);
-            }
-            catch (HttpRequestException ex)
-            {
-                response?.Dispose();
-                lastTransport = ex;
-                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
-                if (!_retryPolicy.RetryOnNetwork || attempt == _retryPolicy.MaxAttempts)
-                {
-                    throw new NetworkException(ex.Message, summary, attempt, ex);
-                }
-                await Task.Delay(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-            catch (IOException ex)
-            {
-                response?.Dispose();
-                lastTransport = ex;
-                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
-                if (!_retryPolicy.RetryOnNetwork || attempt == _retryPolicy.MaxAttempts)
-                {
-                    throw new NetworkException(ex.Message, summary, attempt, ex);
-                }
-                await Task.Delay(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-            catch (SocketException ex)
-            {
-                response?.Dispose();
-                lastTransport = ex;
-                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
-                if (!_retryPolicy.RetryOnNetwork || attempt == _retryPolicy.MaxAttempts)
-                {
-                    throw new NetworkException(ex.Message, summary, attempt, ex);
-                }
-                await Task.Delay(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-
-            using (response)
-            {
+                // why: with ResponseContentRead (the default) HttpClient.Timeout runs until the
+                // last byte of the body; with ResponseHeadersRead a stalled body would hang.
+                var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
                 CaptureRateLimit(response);
                 var status = (int)response.StatusCode;
-                var requestId = FirstHeader(response, "X-Request-Id");
                 _logger?.Invoke(new LogEvent(summary, attempt, status, null));
-
-                if (status >= 200 && status < 300)
+                if (status is >= 200 and < 300)
                 {
-                    var contentType = response.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
-                    var contentDisposition = response.Content.Headers.ContentDisposition?.ToString();
-                    return new RawResponse(body ?? Array.Empty<byte>(), contentType, contentDisposition, requestId, status);
+                    return (response, body, attempt);
                 }
-
-                var api = BuildApiException(summary, response, body, requestId, attempt);
-                lastApi = api;
-
-                if (ShouldRetry(status, attempt))
+                using (response)
                 {
-                    var sleepFor = Backoff(attempt, RetryAfterSeconds(response));
-                    await Task.Delay(sleepFor, cancellationToken).ConfigureAwait(false);
-                    continue;
+                    failure = BuildApiException(summary, response, body, attempt);
                 }
-                throw api;
+                mayRepeat = MayRepeat(failure, retrySafe);
             }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or SocketException or AuthenticationException
+                || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                _logger?.Invoke(new LogEvent(summary, attempt, -1, ex));
+                failure = TransportFailure(ex, summary, attempt);
+                mayRepeat = retrySafe && _retryPolicy.RetryOnNetwork && failure is not TlsException;
+            }
+            if (!mayRepeat || attempt >= _retryPolicy.MaxAttempts)
+            {
+                throw failure;
+            }
+            await Task.Delay(Backoff(attempt, failure.RetryAfter), cancellationToken).ConfigureAwait(false);
         }
+    }
 
-        if (lastApi is not null)
+    private static TransportException TransportFailure(Exception ex, RequestSummary summary, int attempt)
+    {
+        if (ex is OperationCanceledException)
         {
-            throw lastApi;
+            return new TesoteTimeoutException("request timed out", summary, attempt, ex);
         }
-        if (lastTransport is not null)
+        if (ex is AuthenticationException || (ex is HttpRequestException http && IsTlsError(http)))
         {
-            throw new NetworkException("retries exhausted", summary, _retryPolicy.MaxAttempts, lastTransport);
+            return new TlsException("TLS error: " + ex.Message, summary, attempt, ex);
         }
-        throw new NetworkException("unexpected transport state", summary, _retryPolicy.MaxAttempts, null);
+        return new NetworkException(ex.Message, summary, attempt, ex);
+    }
+
+    /// <summary>
+    /// Whether the request may go again after this answer. <paramref name="retrySafe"/> says
+    /// that a second run changes nothing the first did not.
+    /// </summary>
+    private static bool MayRepeat(TesoteException failure, bool retrySafe)
+    {
+        // why: sending these again at once cannot succeed.
+        if (failure.ErrorCode is "QUERY_TIMEOUT" or "SYNC_RATE_LIMIT_EXCEEDED")
+        {
+            return false;
+        }
+        // why: a 429 is refused before the API does anything, so any request may go again.
+        return failure.HttpStatus == 429 || (retrySafe && failure.HttpStatus is (502 or 503 or 504));
     }
 
     private HttpRequestMessage BuildRequest(RequestOptions options, string? idempotencyKey)
@@ -411,9 +271,10 @@ public sealed class Transport : IAsyncDisposable, IDisposable
             }
         }
 
-        if (options.Body is not null)
+        // why: the API answers 415 to any mutation without a Content-Type, even if the body is empty.
+        if (options.Body is not null || MutatingMethods.Contains(options.Method))
         {
-            var content = new ByteArrayContent(options.Body);
+            var content = new ByteArrayContent(options.Body ?? []);
             content.Headers.TryAddWithoutValidation("Content-Type", "application/json");
             request.Content = content;
         }
@@ -445,15 +306,6 @@ public sealed class Transport : IAsyncDisposable, IDisposable
             }
         }
         return new Uri(sb.ToString(), UriKind.Absolute);
-    }
-
-    private bool ShouldRetry(int status, int attempt)
-    {
-        if (attempt >= _retryPolicy.MaxAttempts)
-        {
-            return false;
-        }
-        return status is 429 or 502 or 503 or 504;
     }
 
     private TimeSpan Backoff(int attempt, int? retryAfterSeconds)
@@ -537,13 +389,11 @@ public sealed class Transport : IAsyncDisposable, IDisposable
     private static ApiException BuildApiException(
         RequestSummary summary,
         HttpResponseMessage response,
-        byte[]? body,
-        string? requestId,
+        byte[] body,
         int attempt)
     {
-        var bytes = body ?? Array.Empty<byte>();
-        var bodyStr = bytes.Length == 0 ? string.Empty : Encoding.UTF8.GetString(bytes);
-        var envelope = Json.Parse(bytes) as JsonObject;
+        var bodyStr = Encoding.UTF8.GetString(body);
+        var envelope = Json.Parse(body) as JsonObject;
 
         var message = StringField(envelope, "error") ?? "HTTP " + (int)response.StatusCode;
         var errorCode = StringField(envelope, "error_code");
@@ -551,14 +401,14 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         int? retryAfter = RetryAfterSeconds(response);
         if (retryAfter is null && envelope is not null && envelope.TryGetPropertyValue("retry_after", out var ra) && ra is not null)
         {
-            if (ra.GetValueKind() == System.Text.Json.JsonValueKind.Number)
+            if (ra.GetValueKind() == JsonValueKind.Number)
             {
                 retryAfter = ra.GetValue<int>();
             }
         }
 
         return ErrorDispatcher.Dispatch(
-            message, errorCode, (int)response.StatusCode, requestId, errorId,
+            message, errorCode, (int)response.StatusCode, FirstHeader(response, "X-Request-Id"), errorId,
             retryAfter, bodyStr, summary, attempt, null);
     }
 
@@ -572,7 +422,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         {
             return null;
         }
-        if (node.GetValueKind() == System.Text.Json.JsonValueKind.String)
+        if (node.GetValueKind() == JsonValueKind.String)
         {
             return node.GetValue<string>();
         }
@@ -591,15 +441,8 @@ public sealed class Transport : IAsyncDisposable, IDisposable
                 sb.Append(kv.Key).Append('=').Append(kv.Value).Append('&');
             }
         }
-        sb.Append("|key=").Append(ApiKeyHash());
+        sb.Append("|scope=").Append(_cacheScope);
         return sb.ToString();
-    }
-
-    private string ApiKeyHash()
-    {
-        // why: scope cache by API-key hash to avoid cross-tenant bleed without
-        // logging the bearer token itself.
-        return _apiKey.GetHashCode(StringComparison.Ordinal).ToString("x", CultureInfo.InvariantCulture);
     }
 
     /// <summary>Redact a bearer token to <c>Bearer ****&lt;last4&gt;</c>.</summary>

@@ -279,3 +279,63 @@ func (e *InternalError) Is(target error) bool { return target == ErrInternal }
 
 // Unwrap exposes the embedded *APIError.
 func (e *InternalError) Unwrap() error { return e.APIError }
+
+// QueryTimeoutError is raised on 503 QUERY_TIMEOUT.
+// It is not retried: narrow the query.
+type QueryTimeoutError struct{ *APIError }
+
+// Is matches the ErrQueryTimeout sentinel, and ErrServiceUnavailable.
+func (e *QueryTimeoutError) Is(target error) bool {
+	return target == ErrQueryTimeout || target == ErrServiceUnavailable
+}
+
+// Unwrap exposes the embedded *APIError.
+func (e *QueryTimeoutError) Unwrap() error { return e.APIError }
+
+// ForbiddenAccountScopeError is raised on 403 FORBIDDEN_ACCOUNT_SCOPE.
+// The API key may not read this account.
+type ForbiddenAccountScopeError struct{ *APIError }
+
+// Is matches the ErrForbiddenAccountScope sentinel.
+func (e *ForbiddenAccountScopeError) Is(target error) bool {
+	return target == ErrForbiddenAccountScope
+}
+
+// Unwrap exposes the embedded *APIError.
+func (e *ForbiddenAccountScopeError) Unwrap() error { return e.APIError }
+
+// ForbiddenActionScopeError is raised on 403 FORBIDDEN_ACTION_SCOPE.
+// The API key may not do this.
+type ForbiddenActionScopeError struct{ *APIError }
+
+// Is matches the ErrForbiddenActionScope sentinel.
+func (e *ForbiddenActionScopeError) Is(target error) bool {
+	return target == ErrForbiddenActionScope
+}
+
+// Unwrap exposes the embedded *APIError.
+func (e *ForbiddenActionScopeError) Unwrap() error { return e.APIError }
+
+// InvalidStatusError is raised on 400 INVALID_STATUS.
+// The message lists the values the API takes.
+type InvalidStatusError struct{ *APIError }
+
+// Is matches the ErrInvalidStatus sentinel.
+func (e *InvalidStatusError) Is(target error) bool {
+	return target == ErrInvalidStatus
+}
+
+// Unwrap exposes the embedded *APIError.
+func (e *InvalidStatusError) Unwrap() error { return e.APIError }
+
+// AccountNotSyncableError is raised on 422 ACCOUNT_NOT_SYNCABLE.
+// No bank connection of the account can be synced.
+type AccountNotSyncableError struct{ *APIError }
+
+// Is matches the ErrAccountNotSyncable sentinel, and ErrUnprocessableContent.
+func (e *AccountNotSyncableError) Is(target error) bool {
+	return target == ErrAccountNotSyncable || target == ErrUnprocessableContent
+}
+
+// Unwrap exposes the embedded *APIError.
+func (e *AccountNotSyncableError) Unwrap() error { return e.APIError }

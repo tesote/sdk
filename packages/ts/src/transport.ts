@@ -9,6 +9,7 @@
  * to keep this file under the 500 LOC budget.
  */
 
+import { createHash } from 'node:crypto';
 import { InMemoryLRUCache } from './cache.js';
 import {
   ConfigError,
@@ -16,7 +17,9 @@ import {
   NetworkError,
   type RequestSummary,
   redactBearer,
+  TesoteError,
   TimeoutError,
+  TransportError,
 } from './errors.js';
 import {
   backoffDelay,
@@ -26,8 +29,8 @@ import {
   classifyFetchError,
   DEFAULT_BASE_URL,
   DEFAULT_RETRY_POLICY,
-  isTypedSdkError,
   MUTATING_METHODS,
+  mayRetryStatus,
   readRateLimit,
   safeJsonParse,
   sleep,
@@ -72,6 +75,7 @@ export class Transport {
   private readonly fetchImpl: typeof fetch;
   private readonly log: LogHook | undefined;
   private readonly redactedAuth: string;
+  private readonly cacheScope: string;
 
   constructor(opts: TransportOptions) {
     if (typeof opts.apiKey !== 'string' || opts.apiKey.length === 0) {
@@ -95,6 +99,9 @@ export class Transport {
     this.fetchImpl = fetchFn.bind(globalThis);
     this.log = opts.log;
     this.redactedAuth = redactBearer(this.apiKey);
+    // why: a cache backend can be shared by clients of different keys; the digest keeps their
+    // answers apart without storing a key.
+    this.cacheScope = createHash('sha256').update(this.apiKey).digest('hex');
   }
 
   public async request<T = unknown>(opts: RequestOptions): Promise<ResponseEnvelope<T>> {
@@ -119,7 +126,8 @@ export class Transport {
     }
 
     const headers = this.buildHeaders(opts, isMutation);
-    const bodyString = this.encodeBody(opts.body, headers);
+    const bodyString =
+      opts.body === undefined || opts.body === null ? undefined : JSON.stringify(opts.body);
     const summary = this.buildSummary(method, path, opts);
 
     return await this.runWithRetries<T>({
@@ -132,6 +140,8 @@ export class Transport {
       cacheKey,
       cacheOpts,
       isMutation,
+      retrySafe: opts.retrySafe ?? !isMutation,
+      responseType: opts.responseType ?? 'auto',
       readTimeout: opts.readTimeout ?? this.readTimeout,
       connectTimeout: opts.connectTimeout ?? this.connectTimeout,
     });
@@ -140,19 +150,38 @@ export class Transport {
   private buildHeaders(opts: RequestOptions, isMutation: boolean): Headers {
     const headers = new Headers(opts.headers ?? {});
     headers.set('Authorization', `Bearer ${this.apiKey}`);
-    headers.set('Accept', 'application/json');
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json');
     headers.set('User-Agent', this.userAgent);
     if (isMutation) {
       headers.set('Idempotency-Key', opts.idempotencyKey ?? uuidv4());
+      // why: the API answers 415 to a mutation without it, an empty one included.
+      if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     }
     return headers;
   }
 
-  private encodeBody(body: unknown, headers: Headers): string | undefined {
-    if (body === undefined || body === null) return undefined;
-    const json = JSON.stringify(body);
-    if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    return json;
+  /** Raises when a body that says it is JSON is not: half an answer is not an empty one. */
+  private decodeBody(
+    text: string,
+    contentType: string | null,
+    responseType: 'auto' | 'text',
+    failed: { httpStatus: number; requestId: string | null; summary: RequestSummary | null },
+  ): unknown {
+    if (responseType === 'text') return text;
+    if (text.length === 0) return null;
+    if (contentType?.includes('application/json') !== true) return text;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch (cause) {
+      throw new TransportError({
+        errorCode: 'INVALID_RESPONSE',
+        message: `the API answered ${failed.httpStatus} with a body that is not valid JSON`,
+        httpStatus: failed.httpStatus,
+        requestId: failed.requestId,
+        requestSummary: failed.summary,
+        cause,
+      });
+    }
   }
 
   private buildSummary(method: string, path: string, opts: RequestOptions): RequestSummary {
@@ -171,7 +200,11 @@ export class Transport {
     body: string;
     contentType: string | null;
   }): ResponseEnvelope<T> {
-    const data = safeJsonParse(hit.body) as T;
+    const data = this.decodeBody(hit.body, hit.contentType, 'auto', {
+      httpStatus: 200,
+      requestId: null,
+      summary: null,
+    }) as T;
     const headers = new Headers();
     if (hit.contentType !== null) headers.set('content-type', hit.contentType);
     return {
@@ -193,6 +226,8 @@ export class Transport {
     cacheKey: string | null;
     cacheOpts: CacheOptions | false;
     isMutation: boolean;
+    retrySafe: boolean;
+    responseType: 'auto' | 'text';
     readTimeout: number;
     connectTimeout: number;
   }): Promise<ResponseEnvelope<T>> {
@@ -226,12 +261,13 @@ export class Transport {
         };
         if (args.bodyString !== undefined) fetchInit.body = args.bodyString;
         const res = await this.fetchImpl(args.url, fetchInit);
-        clearTimeout(timer);
 
         const requestId = res.headers.get('X-Request-Id');
         const rateLimit = readRateLimit(res.headers);
         this.lastRateLimit = rateLimit;
+        // why: the timer runs until the body is here; headers alone are not an answer.
         const text = await res.text();
+        clearTimeout(timer);
 
         this.log?.({
           phase: 'response',
@@ -247,12 +283,11 @@ export class Transport {
 
         if (res.status >= 200 && res.status < 300) {
           const contentType = res.headers.get('content-type');
-          const isJson = contentType?.includes('application/json') === true;
-          // why: non-JSON success bodies (CSV exports, file downloads) must come
-          // back as the raw text — JSON parsing them would silently coerce to null.
-          const data = (
-            isJson ? (safeJsonParse(text) ?? null) : text.length > 0 ? text : null
-          ) as T;
+          const data = this.decodeBody(text, contentType, args.responseType, {
+            httpStatus: res.status,
+            requestId,
+            summary: args.summary,
+          }) as T;
           await this.afterSuccess(args, text, contentType);
           return { status: res.status, headers: res.headers, data, requestId, rateLimit };
         }
@@ -267,7 +302,8 @@ export class Transport {
           attempts: attempt,
         });
 
-        const shouldRetry = attempt < policy.maxAttempts && policy.retryOn.has(res.status);
+        const shouldRetry =
+          attempt < policy.maxAttempts && mayRetryStatus(apiErr, policy, args.retrySafe);
         if (!shouldRetry) throw apiErr;
 
         // why: respect Retry-After when the server tells us to wait.
@@ -296,7 +332,8 @@ export class Transport {
           err,
           attempt,
           totalTimeoutMs,
-          isMutation: args.isMutation,
+          timedOut: controller.signal.aborted,
+          retrySafe: args.retrySafe,
           method: args.method,
           path: args.path,
           url: args.url,
@@ -343,16 +380,17 @@ export class Transport {
     err: unknown;
     attempt: number;
     totalTimeoutMs: number;
-    isMutation: boolean;
+    timedOut: boolean;
+    retrySafe: boolean;
     method: string;
     path: string;
     url: string;
     summary: RequestSummary;
   }): Promise<{ retry: boolean; error: unknown }> {
-    const { err, attempt, totalTimeoutMs, isMutation, method, path, url, summary } = args;
+    const { err, attempt, totalTimeoutMs, retrySafe, method, path, url, summary } = args;
     const policy = this.retryPolicy;
 
-    if (err instanceof Error && err.name === 'AbortError') {
+    if (args.timedOut || (err instanceof Error && err.name === 'AbortError')) {
       const timeoutErr = new TimeoutError({
         errorCode: 'TIMEOUT',
         message: `request timed out after ${totalTimeoutMs}ms`,
@@ -369,16 +407,15 @@ export class Transport {
         authorization: this.redactedAuth,
         error: timeoutErr,
       });
-      // why: idempotent methods may retry on timeout; mutations must not (the
-      // request may have committed server-side).
-      if (attempt < policy.maxAttempts && !isMutation) {
+      // why: the API may have acted on a request whose answer never came.
+      if (attempt < policy.maxAttempts && retrySafe) {
         await sleep(backoffDelay(attempt, policy));
         return { retry: true, error: timeoutErr };
       }
       return { retry: false, error: timeoutErr };
     }
 
-    if (isTypedSdkError(err)) {
+    if (err instanceof TesoteError) {
       this.log?.({
         phase: 'error',
         method,
@@ -411,7 +448,7 @@ export class Transport {
       authorization: this.redactedAuth,
       error: finalErr,
     });
-    if (attempt < policy.maxAttempts && !isMutation) {
+    if (attempt < policy.maxAttempts && retrySafe) {
       await sleep(backoffDelay(attempt, policy));
       return { retry: true, error: finalErr };
     }
@@ -419,7 +456,6 @@ export class Transport {
   }
 
   private cacheKey(method: string, path: string, qs: string): string {
-    // why: include API-key tail to prevent cross-tenant cache bleed.
-    return `${method} ${path}${qs} :: ${this.apiKey.slice(-6)}`;
+    return `${method} ${this.baseUrl}${path}${qs} :: ${this.cacheScope}`;
   }
 }

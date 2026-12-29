@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Tesote.Sdk.Errors;
 using Tesote.Sdk.Internal;
 using Tesote.Sdk.Models;
 
@@ -13,6 +15,9 @@ namespace Tesote.Sdk.V2;
 /// </summary>
 public sealed class TransactionsClient
 {
+    private const int SearchMaxPerPage = 250;
+    private const int BulkMaxPerPage = 1000;
+
     private readonly Transport _transport;
 
     internal TransactionsClient(Transport transport)
@@ -20,7 +25,11 @@ public sealed class TransactionsClient
         _transport = transport;
     }
 
-    /// <summary>Filter parameters accepted by the v2 transactions list/search endpoints.</summary>
+    /// <summary>
+    /// Filter parameters of the v2 transaction endpoints. A search has no <see cref="Scope"/> and no cursors;
+    /// an export has neither, nor <see cref="Page"/> and <see cref="PerPage"/>. Setting one of those there
+    /// throws a <see cref="ConfigException"/>.
+    /// </summary>
     public sealed class ListFilters
     {
         /// <summary>ISO8601 date — earliest tesote-imported date to include.</summary>
@@ -64,9 +73,12 @@ public sealed class TransactionsClient
         /// <summary>Reference-code filter.</summary>
         public string? ReferenceCode { get; set; }
 
-        internal IReadOnlyDictionary<string, string>? Build()
+        /// <summary>The bank's own reference; matches the whole value.</summary>
+        public string? ExternalServiceId { get; set; }
+
+        internal Params Build()
         {
-            return new QueryBuilder()
+            return new Params()
                 .Add("start_date", StartDate)
                 .Add("end_date", EndDate)
                 .Add("scope", Scope)
@@ -87,23 +99,27 @@ public sealed class TransactionsClient
                 .Add("q", Q)
                 .Add("type", Type)
                 .Add("reference_code", ReferenceCode)
-                .BuildOrNull();
+                .Add("external_service_id", ExternalServiceId);
         }
     }
 
-    /// <summary>List transactions for an account with the full v2 filter surface.</summary>
+    /// <summary>
+    /// List transactions for an account. To read every page, follow <c>Pagination.AfterId</c> with
+    /// transactions-after-id while <c>HasMore</c>. With only transactions-before-id a page goes
+    /// backwards, newest first: follow <c>BeforeId</c>.
+    /// </summary>
     public async Task<TransactionListResponse> ListForAccountAsync(
         string accountId,
         ListFilters? filters = null,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(accountId);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId) + "/transactions";
-        var opts = RequestOptions.Get(path);
-        opts.Query = (filters ?? new ListFilters()).Build();
-        opts.CacheTtl = TimeSpan.FromMinutes(1);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<TransactionListResponse>(node);
+        var operation = new Operation("GET /v2/accounts/{account_id}/transactions", accountId)
+        {
+            Params = (filters ?? new ListFilters()).Build(),
+            CacheTtl = TimeSpan.FromMinutes(1),
+        };
+        return await operation.ReadAsync<TransactionListResponse>(_transport, "transactions", ct).ConfigureAwait(false);
     }
 
     /// <summary>Export transactions as CSV or JSON file. Returns raw bytes plus content-type.</summary>
@@ -113,42 +129,62 @@ public sealed class TransactionsClient
         ListFilters? filters = null,
         CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(accountId);
         ArgumentException.ThrowIfNullOrEmpty(format);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId) + "/transactions/export";
-        var query = (filters ?? new ListFilters()).Build();
-        var qb = new QueryBuilder().Add("format", format);
-        if (query is not null)
+        return ExportAsync(accountId, new ExportRequest { Format = format, Filters = filters }, ct);
+    }
+
+    /// <summary>Settings of an export.</summary>
+    public sealed class ExportRequest
+    {
+        /// <summary><c>csv</c> or <c>json</c>.</summary>
+        public string Format { get; set; } = "csv";
+        /// <summary>Starts a CSV with a byte order mark, for spreadsheet programs.</summary>
+        public bool? Bom { get; set; }
+        /// <summary>Which transactions; no scope, pages or cursors.</summary>
+        public ListFilters? Filters { get; set; }
+    }
+
+    /// <summary>Export transactions as CSV or JSON file. Returns raw bytes plus content-type.</summary>
+    public async Task<RawResponse> ExportAsync(string accountId, ExportRequest request, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(accountId);
+        ArgumentNullException.ThrowIfNull(request);
+        var operation = new Operation("GET /v2/accounts/{account_id}/transactions/export", accountId)
         {
-            foreach (var kv in query)
-            {
-                qb.Add(kv.Key, kv.Value);
-            }
-        }
-        var opts = RequestOptions.Get(path);
-        opts.Query = qb.BuildOrNull();
-        return _transport.RequestRawAsync(opts, ct);
+            Params = (request.Filters ?? new ListFilters()).Build().Add("format", request.Format).Add("bom", request.Bom),
+        };
+        return await operation.DownloadAsync(_transport, ct).ConfigureAwait(false);
     }
 
     /// <summary>Sync request body for POST /v2/.../transactions/sync.</summary>
     public sealed class SyncRequest
     {
+        /// <summary>
+        /// The account, for <see cref="SyncLegacyAsync"/>. <see cref="SyncAsync"/> takes it as an argument.
+        /// </summary>
+        public string? AccountId { get; set; }
         /// <summary>Number of transactions to fetch (1..1000).</summary>
         public int? Count { get; set; }
-        /// <summary>Opaque cursor or the literal <c>"now"</c>.</summary>
+        /// <summary>
+        /// The <c>NextCursor</c> of the page before. Without it, or with <c>"now"</c>, the API goes on from the
+        /// position it stored for this API key and moves it, so such a call is never sent twice.
+        /// </summary>
         public string? Cursor { get; set; }
-        /// <summary>Optional flags accepted by the API.</summary>
+        /// <summary>Not a parameter of the API; see <see cref="SyncOptions"/>.</summary>
         public SyncOptions? Options { get; set; }
     }
 
     /// <summary>Optional flag bag for <see cref="SyncRequest"/>.</summary>
     public sealed class SyncOptions
     {
-        /// <summary>Include per-transaction running balances when the workspace allows it.</summary>
+        /// <summary>
+        /// Not a parameter of the API: a setting of the workspace decides. True throws a
+        /// <see cref="ConfigException"/>. Leave it out.
+        /// </summary>
         public bool? IncludeRunningBalance { get; set; }
     }
 
-    /// <summary>Cursor-based incremental sync for a single account.</summary>
+    /// <summary>What was added, modified and removed in an account since a cursor.</summary>
     public async Task<SyncResult> SyncAsync(
         string accountId,
         SyncRequest request,
@@ -157,38 +193,67 @@ public sealed class TransactionsClient
     {
         ArgumentException.ThrowIfNullOrEmpty(accountId);
         ArgumentNullException.ThrowIfNull(request);
-        var path = "/v2/accounts/" + Uri.EscapeDataString(accountId) + "/transactions/sync";
-        var body = BuildSyncBody(request);
-        var opts = Requests.Json("POST", path, body, idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<SyncResult>(node);
+        if (request.AccountId is not null && request.AccountId != accountId)
+        {
+            throw new ConfigException("request.AccountId differs from the accountId argument");
+        }
+        var operation = new Operation("POST /v2/accounts/{account_id}/transactions/sync", accountId)
+        {
+            Params = SyncParams(request),
+            RetrySafe = HasOwnCursor(request),
+            IdempotencyKey = idempotencyKey,
+        };
+        return await operation.ReadAsync<SyncResult>(_transport, "added", ct).ConfigureAwait(false);
     }
 
-    /// <summary>Legacy non-nested sync route kept for backwards compatibility.</summary>
+    /// <summary>
+    /// <see cref="SyncAsync"/> over the older route, with the account in <see cref="SyncRequest.AccountId"/>.
+    /// </summary>
     public async Task<SyncResult> SyncLegacyAsync(
         SyncRequest request,
         string? idempotencyKey = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var body = BuildSyncBody(request);
-        var opts = Requests.Json("POST", "/v2/transactions/sync", body, idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<SyncResult>(node);
+        if (string.IsNullOrWhiteSpace(request.AccountId))
+        {
+            throw new ConfigException("request.AccountId is required");
+        }
+        var operation = new Operation("POST /v2/transactions/sync")
+        {
+            Params = SyncParams(request).Add("tesote_account_id", request.AccountId),
+            RetrySafe = HasOwnCursor(request),
+            IdempotencyKey = idempotencyKey,
+        };
+        return await operation.ReadAsync<SyncResult>(_transport, "added", ct).ConfigureAwait(false);
     }
 
-    /// <summary>Fetch a single transaction by id (v1-shape payload).</summary>
+    private static Params SyncParams(SyncRequest request)
+    {
+        if (request.Options?.IncludeRunningBalance == true)
+        {
+            throw new ConfigException("IncludeRunningBalance is not a parameter: a setting of the workspace decides");
+        }
+        return new Params().Add("count", request.Count).Add("cursor", request.Cursor);
+    }
+
+    // why: without a cursor of its own the call moves the position the API stored.
+    private static bool HasOwnCursor(SyncRequest request) => request.Cursor?.Trim() is not (null or "" or "now");
+
+    /// <summary>Fetch a single transaction by id.</summary>
     public async Task<Transaction> GetAsync(string transactionId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(transactionId);
-        var opts = RequestOptions.Get("/v2/transactions/" + Uri.EscapeDataString(transactionId));
-        opts.CacheTtl = TimeSpan.FromMinutes(5);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<Transaction>(node);
+        var operation = new Operation("GET /v2/transactions/{transaction_id}", transactionId) { CacheTtl = TimeSpan.FromMinutes(5) };
+        return await operation.ReadFromAsync<Transaction>(_transport, "transaction", ct).ConfigureAwait(false);
     }
 
-    /// <summary>Bulk-fetch transactions for up to 100 accounts in one call.</summary>
-    public async Task<BulkResponse> BulkAsync(
+    /// <summary>
+    /// One page of transactions for each of up to 100 accounts. <paramref name="limit"/> is another name for
+    /// <paramref name="perPage"/>, up to 1000. <paramref name="offset"/> is sent as the page, so it must be a
+    /// multiple of <paramref name="limit"/>.
+    /// </summary>
+    public Task<BulkResponse> BulkAsync(
         IReadOnlyList<string> accountIds,
         int? page = null,
         int? perPage = null,
@@ -198,71 +263,84 @@ public sealed class TransactionsClient
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(accountIds);
-        var body = new Dictionary<string, object?>
-        {
-            ["account_ids"] = accountIds,
-            ["page"] = page,
-            ["per_page"] = perPage,
-            ["limit"] = limit,
-            ["offset"] = offset,
-        };
-        var opts = Requests.Json("POST", "/v2/transactions/bulk", body, idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<BulkResponse>(node);
+        var parameters = new Params()
+            .Add("account_ids", accountIds)
+            .Add("page", page)
+            .Add("per_page", perPage)
+            .AddPage(limit, offset, BulkMaxPerPage);
+        return SendBulkAsync(parameters, idempotencyKey, ct);
     }
 
-    /// <summary>Search transactions across accounts using a substring match plus the standard filter set.</summary>
+    /// <summary>Settings of a bulk fetch.</summary>
+    public sealed class BulkRequest
+    {
+        /// <summary>Up to 100 accounts.</summary>
+        public IReadOnlyList<string> AccountIds { get; set; } = [];
+        /// <summary>1-indexed page number, the same for every account.</summary>
+        public int? Page { get; set; }
+        /// <summary>Rows per account, up to 1000.</summary>
+        public int? PerPage { get; set; }
+        /// <summary>ISO8601 date floor.</summary>
+        public string? StartDate { get; set; }
+        /// <summary>ISO8601 date ceiling.</summary>
+        public string? EndDate { get; set; }
+    }
+
+    /// <summary>One page of transactions for each of up to 100 accounts.</summary>
+    public Task<BulkResponse> BulkAsync(BulkRequest request, string? idempotencyKey = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var parameters = new Params()
+            .Add("account_ids", request.AccountIds)
+            .Add("page", request.Page)
+            .Add("per_page", request.PerPage)
+            .Add("start_date", request.StartDate)
+            .Add("end_date", request.EndDate);
+        return SendBulkAsync(parameters, idempotencyKey, ct);
+    }
+
+    private async Task<BulkResponse> SendBulkAsync(Params parameters, string? idempotencyKey, CancellationToken ct)
+    {
+        var operation = new Operation("POST /v2/transactions/bulk")
+        {
+            Params = parameters,
+            RetrySafe = true, // why: it only reads; POST carries the list of accounts.
+            IdempotencyKey = idempotencyKey,
+        };
+        var answer = await operation.ReadAsync<BulkResponse>(_transport, "results", ct).ConfigureAwait(false);
+        // why: the total is capped by the API, so a full page is the sign that there is another.
+        return new BulkResponse(answer.BulkResults.Select(result => result with
+        {
+            Pagination = result.Pagination with { HasMore = result.Transactions.Count >= result.Pagination.PerPage },
+        }).ToList());
+    }
+
+    /// <summary>
+    /// Find transactions across every account the API key can read. It needs <paramref name="query"/> or a filter.
+    /// <paramref name="limit"/> is another name for <see cref="ListFilters.PerPage"/>, up to 250.
+    /// <paramref name="offset"/> is sent as the page, so it must be a multiple of <paramref name="limit"/>.
+    /// </summary>
     public async Task<SearchResult> SearchAsync(
-        string query,
+        string? query,
         string? accountId = null,
         int? limit = null,
         int? offset = null,
         ListFilters? filters = null,
         CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(query);
-        var qb = new QueryBuilder()
-            .Add("q", query)
-            .Add("account_id", accountId)
-            .Add("limit", limit)
-            .Add("offset", offset);
-        var extra = (filters ?? new ListFilters()).Build();
-        if (extra is not null)
+        var parameters = (filters ?? new ListFilters()).Build();
+        if (string.IsNullOrEmpty(query) && parameters.Values.Count == 0)
         {
-            foreach (var kv in extra)
-            {
-                if (!kv.Key.Equals("q", StringComparison.Ordinal))
-                {
-                    qb.Add(kv.Key, kv.Value);
-                }
-            }
+            throw new ArgumentException("Give a query or a filter.", nameof(query));
         }
-        var opts = RequestOptions.Get("/v2/transactions/search");
-        opts.Query = qb.BuildOrNull();
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<SearchResult>(node);
-    }
-
-    private static Dictionary<string, object?> BuildSyncBody(SyncRequest request)
-    {
-        var body = new Dictionary<string, object?>();
-        if (request.Count is not null)
+        var operation = new Operation("GET /v2/transactions/search")
         {
-            body["count"] = request.Count.Value;
-        }
-        if (request.Cursor is not null)
-        {
-            body["cursor"] = request.Cursor;
-        }
-        if (request.Options is not null)
-        {
-            var inner = new Dictionary<string, object?>();
-            if (request.Options.IncludeRunningBalance is not null)
-            {
-                inner["include_running_balance"] = request.Options.IncludeRunningBalance.Value;
-            }
-            body["options"] = inner;
-        }
-        return body;
+            Params = parameters
+                .Add("q", string.IsNullOrEmpty(query) ? null : query)
+                .Add("tesote_account_id", accountId)
+                .AddPage(limit, offset, SearchMaxPerPage),
+        };
+        var found = await operation.ReadAsync<SearchResult>(_transport, "pagination", ct).ConfigureAwait(false);
+        return found with { Total = found.Pagination!.TotalCount };
     }
 }

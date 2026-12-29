@@ -112,6 +112,21 @@ public static class ErrorDispatcher
             "INTERNAL_ERROR" => new InternalServerException(
                 message, code, httpStatus, requestId, errorId, retryAfter,
                 responseBody, requestSummary, attempts, cause),
+            "QUERY_TIMEOUT" => new QueryTimeoutException(
+                message, code, httpStatus, requestId, errorId, retryAfter,
+                responseBody, requestSummary, attempts, cause),
+            "INVALID_STATUS" => new InvalidStatusException(
+                message, code, httpStatus, requestId, errorId, retryAfter,
+                responseBody, requestSummary, attempts, cause),
+            "FORBIDDEN_ACCOUNT_SCOPE" => new ForbiddenAccountScopeException(
+                message, code, httpStatus, requestId, errorId, retryAfter,
+                responseBody, requestSummary, attempts, cause),
+            "FORBIDDEN_ACTION_SCOPE" => new ForbiddenActionScopeException(
+                message, code, httpStatus, requestId, errorId, retryAfter,
+                responseBody, requestSummary, attempts, cause),
+            "ACCOUNT_NOT_SYNCABLE" => new AccountNotSyncableException(
+                message, code, httpStatus, requestId, errorId, retryAfter,
+                responseBody, requestSummary, attempts, cause),
             // why: 503 with no envelope code is the documented "pause mode" signal —
             // surface it as ServiceUnavailableException so callers can dispatch on type.
             _ when httpStatus == 503 => new ServiceUnavailableException(

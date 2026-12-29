@@ -120,6 +120,16 @@ func wrapTyped(base *APIError) error {
 		return &BatchValidationError{APIError: base}
 	case "INTERNAL_ERROR":
 		return &InternalError{APIError: base}
+	case "QUERY_TIMEOUT":
+		return &QueryTimeoutError{APIError: base}
+	case "FORBIDDEN_ACCOUNT_SCOPE":
+		return &ForbiddenAccountScopeError{APIError: base}
+	case "FORBIDDEN_ACTION_SCOPE":
+		return &ForbiddenActionScopeError{APIError: base}
+	case "INVALID_STATUS":
+		return &InvalidStatusError{APIError: base}
+	case "ACCOUNT_NOT_SYNCABLE":
+		return &AccountNotSyncableError{APIError: base}
 	}
 	switch base.HTTPStatus {
 	case http.StatusUnauthorized:

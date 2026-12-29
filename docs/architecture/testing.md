@@ -40,11 +40,12 @@ Gating:
 
 `parity-check` CI job verifies:
 
-- Every method in the canonical method list (extracted from `spec/`) exists in every language's client.
-- Every `error_code` in the canonical list maps to a typed exception in every language.
+- Every method in the method list of `spec/parity.yaml` exists in every language's client.
+- Every operation, parameter name and response field of an SDK is in `spec/*.openapi.yaml`, and the other way round.
+- Every code in `spec/error_codes.txt` maps to a typed exception in every language.
 - Public method names follow each language's idiomatic casing but resolve to the same canonical name.
 
-Source of canonical lists: `spec/parity.yaml` (hand-maintained for now; codegen later).
+Exceptions are in `spec/parity.yaml`, each with its reason. See [spec/README.md](../../spec/README.md).
 
 ## Never test
 

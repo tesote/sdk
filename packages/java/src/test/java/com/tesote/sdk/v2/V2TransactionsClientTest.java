@@ -71,15 +71,15 @@ class V2TransactionsClientTest {
     @Test
     void getReturnsTypedTransaction() {
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"id\":\"t1\",\"status\":\"posted\","
-                        + "\"data\":{\"amount_cents\":2500,\"currency\":\"VES\"}}"));
+                .setBody("{\"transaction\":{\"id\":\"t1\",\"status\":\"posted\","
+                        + "\"data\":{\"amount_cents\":2500,\"currency\":\"VES\"}}}"));
         Transaction t = client.transactions().get("t1");
         assertEquals("t1", t.id());
         assertEquals(2500L, t.data().amountCents());
     }
 
     @Test
-    void syncSendsNestedOptionsAndDeserializes() throws Exception {
+    void syncSendsBodyAndDeserializes() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200)
                 .setBody("{\"added\":[{\"transaction_id\":\"t1\",\"account_id\":\"a1\","
                         + "\"amount\":1000.0,\"name\":\"x\"}],"
@@ -87,7 +87,7 @@ class V2TransactionsClientTest {
 
         SyncTransactionsResponse resp = client.transactions().sync("a1",
                 new TransactionsClient.SyncRequest()
-                        .count(100).cursor("now").includeRunningBalance(true));
+                        .count(100).cursor("now"));
 
         assertEquals(1, resp.added().size());
         assertEquals("t1", resp.added().get(0).transactionId());
@@ -99,7 +99,6 @@ class V2TransactionsClientTest {
         String body = rr.getBody().readUtf8();
         assertTrue(body.contains("\"count\":100"), body);
         assertTrue(body.contains("\"cursor\":\"now\""), body);
-        assertTrue(body.contains("\"include_running_balance\":true"), body);
     }
 
     @Test
@@ -107,7 +106,7 @@ class V2TransactionsClientTest {
         server.enqueue(new MockResponse().setResponseCode(200)
                 .setBody("{\"added\":[],\"modified\":[],\"removed\":[],\"next_cursor\":null,\"has_more\":false}"));
 
-        client.transactions().syncLegacy(new TransactionsClient.SyncRequest().count(50));
+        client.transactions().syncLegacy(new TransactionsClient.SyncRequest().accountId("a1").count(50));
 
         RecordedRequest rr = server.takeRequest();
         assertEquals("/api/v2/transactions/sync", rr.getPath());
@@ -136,8 +135,8 @@ class V2TransactionsClientTest {
     @Test
     void bulkSendsAccountIds() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"bulk_results\":[{\"account_id\":\"a1\","
-                        + "\"transactions\":[],\"pagination\":{\"has_more\":false}}]}"));
+                .setBody("{\"results\":[{\"account_id\":\"a1\",\"total\":0,"
+                        + "\"transactions\":[],\"pagination\":{\"current_page\":1,\"per_page\":50}}]}"));
 
         BulkResponse resp = client.transactions().bulk(
                 new TransactionsClient.BulkRequest().accountIds(List.of("a1", "a2")).limit(50));
@@ -147,7 +146,7 @@ class V2TransactionsClientTest {
         String body = rr.getBody().readUtf8();
         assertTrue(body.contains("\"a1\""));
         assertTrue(body.contains("\"a2\""));
-        assertTrue(body.contains("\"limit\":50"));
+        assertTrue(body.contains("\"per_page\":50"));
     }
 
     @Test
@@ -163,7 +162,7 @@ class V2TransactionsClientTest {
     void searchSendsQueryAndDeserializes() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200)
                 .setBody("{\"transactions\":[{\"id\":\"t1\",\"status\":\"posted\","
-                        + "\"data\":{\"amount_cents\":100}}],\"total\":1}"));
+                        + "\"data\":{\"amount_cents\":100}}],\"pagination\":{\"total_count\":1}}"));
 
         TransactionsSearchResponse resp = client.transactions().search(
                 new TransactionsClient.SearchParams().q("groceries").limit(25));
@@ -172,7 +171,7 @@ class V2TransactionsClientTest {
 
         RecordedRequest rr = server.takeRequest();
         assertTrue(rr.getPath().contains("q=groceries"));
-        assertTrue(rr.getPath().contains("limit=25"));
+        assertTrue(rr.getPath().contains("per_page=25"));
     }
 
     @Test

@@ -5,9 +5,6 @@ import (
 	tesote "github.com/tesote/sdk/go"
 )
 
-// pathPrefix is the URL prefix every v1 request uses.
-const pathPrefix = "/v1"
-
 // V1Client groups v1 resource services.
 type V1Client struct {
 	transport *tesote.Client

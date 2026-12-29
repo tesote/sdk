@@ -59,7 +59,7 @@ def test_list_drops_none_query_params() -> None:
 
 
 def test_get_returns_account_model() -> None:
-    transport, _ = make_transport([ok_response(_ACCOUNT)])
+    transport, _ = make_transport([ok_response({"account": _ACCOUNT})])
     account = AccountsResource(transport).get("acct_1")
     assert account.id == "acct_1"
     assert account.name == "Operating"

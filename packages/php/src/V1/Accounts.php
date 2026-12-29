@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\V1;
 
+use Tesote\Sdk\Internal\Operations;
 use Tesote\Sdk\Models\Account;
 use Tesote\Sdk\Models\AccountList;
 use Tesote\Sdk\Models\TransactionList;
@@ -30,23 +31,31 @@ final class Accounts
      */
     public function list(array $query = []): AccountList
     {
-        $body = $this->transport->request('GET', '/v1/accounts', $query, null, ['cacheTtl' => self::LIST_TTL]) ?? [];
-        return AccountList::fromArray($body);
+        return AccountList::fromArray(Operations::call(
+            $this->transport,
+            'GET /v1/accounts',
+            expects: 'accounts',
+            params: $query,
+            opts: ['cacheTtl' => self::LIST_TTL],
+        ));
     }
 
     public function get(string $id): Account
     {
-        $body = $this->transport->request(
-            'GET',
-            '/v1/accounts/' . rawurlencode($id),
-            null,
-            null,
-            ['cacheTtl' => self::SHOW_TTL],
-        ) ?? [];
-        return Account::fromArray($body);
+        return Account::fromArray(Operations::call(
+            $this->transport,
+            'GET /v1/accounts/{account_id}',
+            expects: 'account',
+            ids: [$id],
+            opts: ['cacheTtl' => self::SHOW_TTL],
+        )['account']);
     }
 
     /**
+     * To read every page, follow $list->pagination->afterId with transactions_after_id
+     * while hasMore. With only transactions_before_id a page goes backwards, newest
+     * first: follow beforeId.
+     *
      * @param array{
      *     start_date?: string,
      *     end_date?: string,
@@ -59,13 +68,13 @@ final class Accounts
      */
     public function listTransactions(string $accountId, array $query = []): TransactionList
     {
-        $body = $this->transport->request(
-            'GET',
-            '/v1/accounts/' . rawurlencode($accountId) . '/transactions',
-            $query,
-            null,
-            ['cacheTtl' => self::TXN_TTL],
-        ) ?? [];
-        return TransactionList::fromArray($body);
+        return TransactionList::fromArray(Operations::call(
+            $this->transport,
+            'GET /v1/accounts/{account_id}/transactions',
+            expects: 'transactions',
+            ids: [$accountId],
+            params: $query,
+            opts: ['cacheTtl' => self::TXN_TTL],
+        ));
     }
 }

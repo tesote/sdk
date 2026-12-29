@@ -36,14 +36,14 @@ import com.tesote.sdk.v2.V2Client;
 use Tesote\Sdk\V2\Client as V2Client;
 ```
 
-Mix versions in one process — `V1Client.transactions.list()` for legacy, `V2Client.batches.create()` for new, sharing only the auth token.
+Mix versions in one process — `V1Client.transactions.list()` for legacy, `V2Client.transactions.search()` for new, sharing only the auth token.
 
 ## What's in each version
 
 Full per-resource inventory: [resources.md](resources.md).
 
 - **v1** — read-only: accounts, transactions
-- **v2** — v1 + sync sessions, transaction orders, batches, payment methods, bulk + search
+- **v2** — v1 + sync, sync sessions, export, bulk + search
 
 Within each version, SDK matches the API endpoint surface 1:1 — no convenience methods spanning versions.
 
@@ -70,7 +70,7 @@ Platform marks an endpoint deprecated:
 1. SDK keeps the method.
 2. Add a runtime deprecation warning (idiomatic — `warnings.warn` in Python, `console.warn` in TS, etc.).
 3. README + `tesote.com/docs/sdk` page flag it.
-4. Method is **not** removed when the upstream endpoint is removed — it throws a typed `EndpointRemovedError` pointing at the replacement.
+4. Method is **not** removed when the upstream endpoint is removed — it throws a typed `EndpointRemovedError` pointing at the replacement, if there is one, and sends nothing.
 
 ## Spec snapshots
 
@@ -79,7 +79,8 @@ Platform marks an endpoint deprecated:
 ```
 spec/
 ├── v1.openapi.yaml
-└── v2.openapi.yaml
+├── v2.openapi.yaml
+└── error_codes.txt
 ```
 
-Codegen reads from `spec/`, not the live API. Bumping a snapshot is a deliberate PR with a per-language changelog entry.
+Nothing reads the live API. Bumping a snapshot is a deliberate PR with a per-language changelog entry. `bin/check_parity.py` then names every parameter, response field, operation and error code that an SDK has and the API does not, or the other way round. See [spec/README.md](../../spec/README.md).
