@@ -4,7 +4,7 @@ All notable changes to the `Tesote.Sdk` NuGet package are documented here.
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.3.0 - 2026-12-29
 
 ### Fixed
 

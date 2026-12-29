@@ -2,7 +2,7 @@
 
 All notable changes to `tesote-sdk` (Python) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to semver per the monorepo's `docs/architecture/versioning.md`.
 
-## Unreleased
+## 0.3.0 - 2026-12-29
 
 ### Fixed
 
