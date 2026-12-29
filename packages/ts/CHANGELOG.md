@@ -4,7 +4,7 @@ All notable changes to `@tesote.com/sdk` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to semver.
 
-## Unreleased
+## 0.3.0 - 2026-12-29
 
 ### Fixed
 

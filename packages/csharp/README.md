@@ -2,7 +2,7 @@
 
 Official C# SDK for the [equipo.tesote.com](https://equipo.tesote.com) API.
 
-- Package: `Tesote.Sdk` (NuGet, `0.1.0`)
+- Package: `Tesote.Sdk` (NuGet, `0.3.0`)
 - Min .NET: **net8.0** (LTS)
 - Tested on: net8.0, net9.0
 
@@ -16,7 +16,7 @@ Or in `.csproj`:
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="Tesote.Sdk" Version="0.1.0" />
+  <PackageReference Include="Tesote.Sdk" Version="0.3.0" />
 </ItemGroup>
 ```
 

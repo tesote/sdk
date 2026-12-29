@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.tesote"
-version = "0.2.0"
+version = "0.3.0"
 description = "Official Java SDK for the equipo.tesote.com API"
 
 java {

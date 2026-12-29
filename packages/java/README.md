@@ -2,7 +2,7 @@
 
 Official Java SDK for the [equipo.tesote.com](https://equipo.tesote.com) API.
 
-- Coordinates: `com.tesote:sdk:0.1.0`
+- Coordinates: `com.tesote:sdk:0.3.0`
 - Min Java: **17** (LTS)
 - Tested on: 17, 21
 
@@ -12,7 +12,7 @@ Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    implementation("com.tesote:sdk:0.1.0")
+    implementation("com.tesote:sdk:0.3.0")
 }
 ```
 
@@ -22,7 +22,7 @@ Maven:
 <dependency>
     <groupId>com.tesote</groupId>
     <artifactId>sdk</artifactId>
-    <version>0.1.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 

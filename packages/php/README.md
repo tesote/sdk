@@ -43,7 +43,7 @@ Pick a version explicitly. `V1` stays shipped indefinitely.
 new V2Client([
     'apiKey'           => '...',                           // required
     'baseUrl'          => 'https://equipo.tesote.com/api', // default
-    'userAgent'        => 'tesote-sdk-php/0.2.0 (php/8.x)', // override for Odoo/SAP connectors
+    'userAgent'        => 'tesote-sdk-php/0.3.0 (php/8.x)', // override for Odoo/SAP connectors
     'maxAttempts'      => 3,                               // 429: every request; 502/503/504, timeouts: only safe ones
     'baseDelayMs'      => 250,
     'maxDelayMs'       => 8000,
