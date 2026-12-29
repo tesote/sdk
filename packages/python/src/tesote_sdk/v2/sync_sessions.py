@@ -55,7 +55,7 @@ class SyncSessionsResource:
                 account_id, limit=page_size, offset=offset, status=status
             )
             yield from page.sync_sessions
-            if not page.has_more:
+            if not page.has_more or not page.sync_sessions:
                 return
             offset += len(page.sync_sessions)
 

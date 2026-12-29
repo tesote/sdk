@@ -107,11 +107,13 @@ class HistorySyncForbiddenError(ApiError):
     """403 ``HISTORY_SYNC_FORBIDDEN``."""
 
 
-class ForbiddenAccountScopeError(ApiError):
+# why: until they had a class of their own, WorkspaceSuspendedError, the one of any other 403,
+# was raised for these two codes, and callers catch that
+class ForbiddenAccountScopeError(WorkspaceSuspendedError):
     """403 ``FORBIDDEN_ACCOUNT_SCOPE`` -- the API key may not read this account."""
 
 
-class ForbiddenActionScopeError(ApiError):
+class ForbiddenActionScopeError(WorkspaceSuspendedError):
     """403 ``FORBIDDEN_ACTION_SCOPE`` -- the API key may not do this."""
 
 

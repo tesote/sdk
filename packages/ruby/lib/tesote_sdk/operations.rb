@@ -49,6 +49,9 @@ module TesoteSdk
       'GET /v2/transactions/{transaction_id}' => []
     }.freeze
 
+    # What the API takes no less than one of.
+    SIZES = %w[per_page limit].freeze
+
     # Rows per page when neither limit nor per_page is given.
     DEFAULT_PER_PAGE = 50
 
@@ -105,6 +108,10 @@ module TesoteSdk
       unknown = given.keys - PARAMETERS.fetch(operation)
       unless unknown.empty?
         raise invalid_argument("#{operation} has no parameter #{unknown.join(', ')}; the API would ignore it")
+      end
+
+      given.slice(*SIZES).each do |name, size|
+        raise invalid_argument("#{name} must be 1 or more") if size.to_i < 1
       end
 
       rest = ids.dup

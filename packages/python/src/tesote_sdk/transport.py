@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
 import socket
 import ssl
 import sys
@@ -52,7 +53,8 @@ DEFAULT_BASE_URL = "https://equipo.tesote.com/api"
 DEFAULT_CONNECT_TIMEOUT = 5.0
 DEFAULT_READ_TIMEOUT = 30.0
 
-_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# The methods that change nothing on the server; any other is taken to change something.
+_READS = frozenset({"GET", "HEAD"})
 _RETRY_STATUS = frozenset({429, 502, 503, 504})
 # The longest wait, in seconds, that the API may ask for and the client sits out: a window of
 # its rate limit. After a longer one the error is raised at once, with ``retry_after``.
@@ -129,19 +131,25 @@ class Transport:
         the rest. ``idempotency_key`` is sent as a header, for tracing; the API does
         not deduplicate by it, so it does not make a request safe to repeat.
 
+        ``cache_ttl`` works for a read only.
+
         ``extra_headers`` replace the headers of the same name that the SDK sets.
 
-        ``required_keys`` are the keys a JSON answer must have, and not as null; an answer
-        without one raises a :class:`TransportError` and is not cached.
-        ``results.account_id`` is the key ``account_id`` of ``results``, or of every entry
-        when ``results`` is a list.
+        ``required_keys`` are the keys the answer must have, and not as null. With them the
+        body has to be JSON, whatever media type the answer names. An answer without one
+        raises a :class:`TransportError` and is not cached. ``results[]`` is a list of
+        objects, ``account{}`` an object, ``per_page#`` a number of 1 or more, and
+        ``results[].account_id`` the key ``account_id`` of every entry of ``results``.
         """
         method_upper = method.upper()
-        may_repeat = method_upper not in _MUTATING_METHODS if retry_safe is None else retry_safe
+        is_read = method_upper in _READS
+        may_repeat = is_read if retry_safe is None else retry_safe
         full_url = self._build_url(path, query)
         headers = self._build_headers(method_upper, idempotency_key, extra_headers)
 
-        cache_key = self._cache_key(method_upper, full_url, headers) if cache_ttl else None
+        cache_key: Optional[str] = None
+        if cache_ttl and is_read:
+            cache_key = self._cache_key(method_upper, full_url, headers)
         if cache_key and self._cache_backend is not None:
             cached = self._cache_backend.get(cache_key)
             # why: an entry stored by a call that required fewer keys is no answer to this one
@@ -173,15 +181,16 @@ class Transport:
                     self._cache_backend.set(cache_key, (expires_at, response))
                 return response
 
+            wait = self._retry_after(response)
             api_error = self._build_api_error(
-                response, request_summary=request_summary, attempts=attempt
+                response, wait, request_summary=request_summary, attempts=attempt
             )
             last_error = api_error
             if (
                 self._should_retry_status(api_error, may_repeat)
                 and attempt < self._retry_policy.max_attempts
             ):
-                _sleep(self._retry_policy.compute_delay(attempt, api_error.retry_after))
+                _sleep(self._retry_policy.compute_delay(attempt, wait))
                 continue
             raise api_error
 
@@ -214,7 +223,7 @@ class Transport:
             "Accept": "application/json",
             "User-Agent": self._user_agent,
         }
-        if method in _MUTATING_METHODS:
+        if method not in _READS:
             headers["Content-Type"] = "application/json"
             key = idempotency_key or str(uuid.uuid4())
             headers["Idempotency-Key"] = key
@@ -355,14 +364,15 @@ class Transport:
         request_summary: Mapping[str, Any],
         attempts: int,
     ) -> None:
-        """A body that says it is JSON and is not, or lacks a required key, is no answer.
+        """A body that has to be JSON and is not, or lacks a required key, is no answer.
 
         An empty model would hide it.
         """
         problem: Optional[str] = None
         cause: Optional[Exception] = None
         content_type = response.headers.get("Content-Type") or response.headers.get("content-type")
-        if response.json is None and response.body and "application/json" in (content_type or ""):
+        is_json = bool(required_keys) or "application/json" in (content_type or "")
+        if response.json is None and response.body and is_json:
             try:
                 json.loads(response.body)
             except json.JSONDecodeError as exc:
@@ -370,7 +380,7 @@ class Transport:
         missing = missing_key(response.json, required_keys)
         if problem is None and missing is not None:
             method, path = request_summary["method"], request_summary["path"]
-            problem = f'to {method} {path} without "{missing}"'
+            problem = f'to {method} {path} without a valid "{missing}"'
         if problem is not None:
             raise TransportError(
                 f"The API answered {response.status} {problem}",
@@ -422,9 +432,18 @@ class Transport:
         # why: 429 refuses a request before acting on it; after 502/503/504 it may have acted
         return exc.http_status in _RETRY_STATUS and (may_repeat or exc.http_status == 429)
 
+    @staticmethod
+    def _retry_after(response: Response) -> Optional[float]:
+        header = response.headers.get("Retry-After") or response.headers.get("retry-after")
+        wait = parse_seconds(header)
+        if wait is None and isinstance(response.json, dict):
+            wait = parse_seconds(response.json.get("retry_after"))
+        return wait
+
     def _build_api_error(
         self,
         response: Response,
+        wait: Optional[float],
         *,
         request_summary: Mapping[str, Any],
         attempts: int,
@@ -435,11 +454,6 @@ class Transport:
         error_code = envelope.get("error_code")
         error_id = envelope.get("error_id")
         message = envelope.get("error") or f"HTTP {response.status}"
-        retry_after = parse_seconds(
-            response.headers.get("Retry-After") or response.headers.get("retry-after")
-        )
-        if retry_after is None:
-            retry_after = parse_seconds(envelope.get("retry_after"))
 
         cls = classify_api_error(error_code, response.status)
         return cls(
@@ -448,7 +462,7 @@ class Transport:
             http_status=response.status,
             request_id=response.request_id,
             error_id=error_id,
-            retry_after=retry_after,
+            retry_after=None if wait is None else math.ceil(wait),
             response_body=response.body,
             request_summary=request_summary,
             attempts=attempts,

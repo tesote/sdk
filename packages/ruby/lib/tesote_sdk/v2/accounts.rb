@@ -31,7 +31,7 @@ module TesoteSdk
         raise ArgumentError, 'id is required' if id.nil? || id.to_s.empty?
 
         body = Operations.call(@transport, 'POST /v2/accounts/{account_id}/sync', id,
-                               opts: opts)
+                               opts: opts.merge(retry_safe: false))
         Models::SyncStartResult.from_hash(body)
       end
 

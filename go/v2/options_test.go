@@ -13,7 +13,7 @@ import (
 )
 
 // anyAnswer has every key that a list, a sync, a search or a bulk read must have.
-const anyAnswer = `{"accounts":[],"transactions":[],"pagination":{},"sessions":[],"results":[],` +
+const anyAnswer = `{"accounts":[],"transactions":[],"pagination":{"has_more":false,"total_count":0,"total_pages":0},"sessions":[],"results":[],` +
 	`"sync_session_id":"s1","added":[],"modified":[],"removed":[],"has_more":false}`
 
 var words = regexp.MustCompile(`([a-z0-9])([A-Z])`)

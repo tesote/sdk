@@ -284,13 +284,13 @@ func (e *InternalError) Unwrap() error { return e.APIError }
 // It is not retried: narrow the query.
 type QueryTimeoutError struct{ *APIError }
 
-// Is matches the ErrQueryTimeout sentinel, and ErrServiceUnavailable.
-func (e *QueryTimeoutError) Is(target error) bool {
-	return target == ErrQueryTimeout || target == ErrServiceUnavailable
-}
+// Is matches the ErrQueryTimeout sentinel.
+func (e *QueryTimeoutError) Is(target error) bool { return target == ErrQueryTimeout }
 
-// Unwrap exposes the embedded *APIError.
-func (e *QueryTimeoutError) Unwrap() error { return e.APIError }
+// Unwrap exposes a *ServiceUnavailableError, the error of any other 503.
+func (e *QueryTimeoutError) Unwrap() error {
+	return &ServiceUnavailableError{APIError: e.APIError}
+}
 
 // ForbiddenAccountScopeError is raised on 403 FORBIDDEN_ACCOUNT_SCOPE.
 // The API key may not read this account.
@@ -332,10 +332,10 @@ func (e *InvalidStatusError) Unwrap() error { return e.APIError }
 // No bank connection of the account can be synced.
 type AccountNotSyncableError struct{ *APIError }
 
-// Is matches the ErrAccountNotSyncable sentinel, and ErrUnprocessableContent.
-func (e *AccountNotSyncableError) Is(target error) bool {
-	return target == ErrAccountNotSyncable || target == ErrUnprocessableContent
-}
+// Is matches the ErrAccountNotSyncable sentinel.
+func (e *AccountNotSyncableError) Is(target error) bool { return target == ErrAccountNotSyncable }
 
-// Unwrap exposes the embedded *APIError.
-func (e *AccountNotSyncableError) Unwrap() error { return e.APIError }
+// Unwrap exposes an *UnprocessableContentError, the error of any other 422.
+func (e *AccountNotSyncableError) Unwrap() error {
+	return &UnprocessableContentError{APIError: e.APIError}
+}

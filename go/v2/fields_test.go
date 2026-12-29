@@ -27,7 +27,7 @@ func TestSearch_KeepsThePaginationAndEveryField(t *testing.T) {
 }
 
 func TestList_KeepsTheCappedFlag(t *testing.T) {
-	c, _ := scripted(t, `{"total":10000,"total_capped":true,"transactions":[],"pagination":{}}`)
+	c, _ := scripted(t, `{"total":10000,"total_capped":true,"transactions":[],"pagination":{"has_more":false,"total_count":0,"total_pages":0}}`)
 	out, err := c.Transactions.ListForAccount(ctx, "a1", v2.TransactionsFilter{})
 	if err != nil || !out.TotalCapped {
 		t.Errorf("list = %+v, %v", out, err)

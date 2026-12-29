@@ -8,6 +8,7 @@ use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tesote\Sdk\Cache\InMemoryCache;
 use Tesote\Sdk\Errors\RateLimitExceededException;
+use Tesote\Sdk\Errors\ServiceUnavailableException;
 use Tesote\Sdk\Errors\TransportException;
 use Tesote\Sdk\Http\CurlInterface;
 use Tesote\Sdk\Http\CurlResult;
@@ -19,7 +20,7 @@ use Tesote\Sdk\V2\Client;
 final class AnswersTest extends TestCaseBase
 {
     private const ACCOUNTS = ['accounts' => [], 'pagination' => ['total_pages' => 1]];
-    private const TRANSACTIONS = ['transactions' => [], 'pagination' => ['total_count' => 0]];
+    private const TRANSACTIONS = ['transactions' => [], 'pagination' => ['total_count' => 0, 'has_more' => false]];
     private const SYNC = ['added' => [], 'modified' => [], 'removed' => [], 'next_cursor' => null, 'has_more' => false];
 
     /**
@@ -40,6 +41,24 @@ final class AnswersTest extends TestCaseBase
         yield 'search' => [
             self::TRANSACTIONS,
             static fn ($_, Client $v2): mixed => $v2->transactions->search(['account_id' => 'a1']),
+        ];
+        $account = ['account' => ['id' => 'a1']];
+        $transaction = ['transaction' => ['id' => 't1']];
+        yield 'v1 account' => [$account, static fn (V1Client $v1): mixed => $v1->accounts->get('a1')];
+        yield 'v1 one' => [$transaction, static fn (V1Client $v1): mixed => $v1->transactions->get('t1')];
+        yield 'v2 account' => [$account, static fn ($_, Client $v2): mixed => $v2->accounts->get('a1')];
+        yield 'v2 one' => [$transaction, static fn ($_, Client $v2): mixed => $v2->transactions->get('t1')];
+        yield 'whoami' => [
+            ['client' => ['id' => 'c1']],
+            static fn ($_, Client $v2): mixed => $v2->status->whoami(),
+        ];
+        yield 'sessions' => [
+            ['sessions' => []],
+            static fn ($_, Client $v2): mixed => $v2->syncSessions->listForAccount('a1'),
+        ];
+        yield 'bulk' => [
+            ['results' => []],
+            static fn ($_, Client $v2): mixed => $v2->transactions->bulk(['account_ids' => ['a1']]),
         ];
         yield 'sync' => [
             self::SYNC,
@@ -63,7 +82,14 @@ final class AnswersTest extends TestCaseBase
         $this->enqueueOk($whole);
         $call(...$clients);
         foreach (array_diff(array_keys($whole), ['next_cursor']) as $key) {
-            foreach ([array_diff_key($whole, [$key => 0]), [$key => null] + $whole] as $half) {
+            $wrong = match (true) {
+                $whole[$key] === false => [null],
+                $whole[$key] === [] => [null, new \stdClass(), false, [null], [[]]],
+                default => [null, [], false, [new \stdClass()]],
+            };
+            $wrong = $key === 'pagination' ? [...$wrong, new \stdClass()] : $wrong;
+            $halves = array_map(static fn (mixed $value): array => [$key => $value] + $whole, $wrong);
+            foreach ([array_diff_key($whole, [$key => 0]), ...$halves] as $half) {
                 $this->enqueueOk($half);
                 $this->assertUnreadable($key, static fn (): mixed => $call(...$clients));
             }
@@ -82,6 +108,32 @@ final class AnswersTest extends TestCaseBase
             $this->enqueueOk(['results' => [$entry, $half]]);
             $bulk = static fn (): mixed => $client->transactions->bulk(['account_ids' => ['a0', 'a1']]);
             $this->assertUnreadable($key, $bulk);
+        }
+    }
+
+    public function testABulkReadNeedsAPageSizeToTellAFullPage(): void
+    {
+        $client = new Client(['transport' => $this->makeTransport()]);
+        foreach ([0, -1, '50', true] as $size) {
+            $entry = ['account_id' => 'a1', 'transactions' => [], 'pagination' => ['per_page' => $size]];
+            $this->enqueueOk(['results' => [$entry]]);
+            $bulk = static fn (): mixed => $client->transactions->bulk(['account_ids' => ['a1']]);
+            $this->assertUnreadable('per_page', $bulk);
+        }
+    }
+
+    public function testTheBodyAndNotTheMediaTypeMakesAnAnswer(): void
+    {
+        foreach (['text/html', 'text/plain', 'application/json'] as $type) {
+            $this->setUp();
+            $client = new Client(['transport' => $this->makeTransport(['cache' => new InMemoryCache()])]);
+            $this->enqueueRaw('<html>Sign in</html>', headers: ['content-type' => $type]);
+            $this->enqueueOk(self::ACCOUNTS, headers: ['content-type' => $type]);
+            $this->assertUnreadable('not JSON', static fn (): mixed => $client->accounts->list());
+            foreach (['asked', 'cached'] as $_) {
+                self::assertCount(0, $client->accounts->list()->accounts);
+            }
+            self::assertCount(2, $this->curl->calls);
         }
     }
 
@@ -146,12 +198,13 @@ final class AnswersTest extends TestCaseBase
     }
 
     /**
-     * @return iterable<string, array{?string, string, ?int}> header, body, seconds waited or null for none
+     * @return iterable<string, array{?string, string, int|float|null}> header, body, seconds waited or null for none
      */
     public static function retryAfters(): iterable
     {
         yield 'a rate-limit window' => ['60', '', 60];
-        yield 'part of a second' => [null, ',"retry_after":1.5', 2];
+        yield 'part of a second' => [null, ',"retry_after":1.5', 1.5];
+        yield 'less than a second' => ['0.9', '', 0.9];
         yield 'longer' => ['61', '', null];
         yield 'longer, in the body' => [null, ',"retry_after":3600', null];
         yield 'longer than any int' => ['99999999999999999999', '', null];
@@ -159,7 +212,7 @@ final class AnswersTest extends TestCaseBase
     }
 
     #[DataProvider('retryAfters')]
-    public function testALongRetryAfterIsNotWaitedFor(?string $header, string $more, ?int $seconds): void
+    public function testALongRetryAfterIsNotWaitedFor(?string $header, string $more, int|float|null $seconds): void
     {
         $waits = [];
         $sleeper = static function (int $milliseconds) use (&$waits): void {
@@ -176,9 +229,20 @@ final class AnswersTest extends TestCaseBase
         } catch (RateLimitExceededException $e) {
             $error = $e;
         }
-        self::assertSame($seconds === null ? [] : [$seconds * 1000], $waits);
+        self::assertSame($seconds === null ? [] : [(int) ($seconds * 1000)], $waits);
         self::assertSame($seconds === null, $error !== null);
         self::assertGreaterThan(60, $error === null ? PHP_INT_MAX : $error->retryAfter);
+    }
+
+    public function testRetryAfterOfAnExceptionIsWholeSeconds(): void
+    {
+        $this->enqueueError(503, [], ['retry-after' => '0.9']);
+        try {
+            $this->makeTransport(['maxAttempts' => 1])->request('GET', '/v2/accounts');
+            self::fail('expected an exception');
+        } catch (ServiceUnavailableException $e) {
+            self::assertSame(1, $e->retryAfter);
+        }
     }
 
     /**

@@ -127,18 +127,26 @@ contract:
       classes: [PageBasedPagination, PageInfo, PagePagination, 'ruby:Pagination']
       own: { 'ruby:after_id': one class for every pagination, 'ruby:before_id': the same, 'ruby:has_more': the same }
     - from:
+        - GET /v1/accounts accounts
+        - GET /v2/accounts accounts
         - GET /v1/accounts/{account_id} account
         - GET /v2/accounts/{account_id} account
       classes: [Account]
     - from:
+        - GET /v1/accounts accounts data
+        - GET /v2/accounts accounts data
         - GET /v1/accounts/{account_id} account data
         - GET /v2/accounts/{account_id} account data
       classes: [AccountData]
     - from:
+        - GET /v1/accounts accounts bank
+        - GET /v2/accounts accounts bank
         - GET /v1/accounts/{account_id} account bank
         - GET /v2/accounts/{account_id} account bank
       classes: [AccountBank, Bank]
     - from:
+        - GET /v1/accounts accounts legal_entity
+        - GET /v2/accounts accounts legal_entity
         - GET /v1/accounts/{account_id} account legal_entity
         - GET /v2/accounts/{account_id} account legal_entity
       classes: [AccountLegal, AccountLegalEntity, LegalEntity]
@@ -179,6 +187,9 @@ contract:
         - GET /v1/transactions/{transaction_id} transaction data
         - GET /v2/transactions/{transaction_id} transaction data
         - GET /v1/accounts/{account_id}/transactions transactions data
+        - GET /v2/accounts/{account_id}/transactions transactions data
+        - POST /v2/transactions/bulk results transactions data
+        - GET /v2/transactions/search transactions data
       classes: [TransactionData]
       absent:
         GET /v1/transactions/{transaction_id} transaction data: [running_balance_cents]
@@ -186,16 +197,22 @@ contract:
     - from:
         - GET /v1/transactions/{transaction_id} transaction transaction_categories
         - GET /v2/transactions/{transaction_id} transaction transaction_categories
+        - GET /v2/accounts/{account_id}/transactions transactions transaction_categories
+        - POST /v2/transactions/bulk results transactions transaction_categories
+        - GET /v2/transactions/search transactions transaction_categories
       classes: [Category, TransactionCategory]
     - from:
         - GET /v1/transactions/{transaction_id} transaction counterparty
         - GET /v2/transactions/{transaction_id} transaction counterparty
+        - GET /v2/accounts/{account_id}/transactions transactions counterparty
+        - POST /v2/transactions/bulk results transactions counterparty
+        - GET /v2/transactions/search transactions counterparty
       classes: [Counterparty, TransactionCounterparty]
       own: { id: always empty; the class had it for payment methods }
     - from:
         - POST /v2/transactions/bulk
       classes: [BulkResponse, BulkTransactionsResponse, 'php:BulkResult', 'python:BulkResult', 'ruby:BulkResult']
-      own: { 'ts:bulk_results': the name of results in earlier versions, 'ruby:bulk_results': the same }
+      own: { bulk_results: 'the name of results in earlier versions, still read' }
     - from:
         - POST /v2/transactions/bulk results
       classes: [BulkAccountResult, BulkResultEntry, 'ts:BulkResult', 'java:BulkResult', 'csharp:BulkResult']
@@ -212,10 +229,15 @@ contract:
       classes: [SyncDelta, SyncResult, SyncTransactionsResponse, TransactionSyncResponse]
     - from:
         - POST /v2/accounts/{account_id}/transactions/sync added
+        - POST /v2/accounts/{account_id}/transactions/sync modified
+        - POST /v2/transactions/sync added
         - POST /v2/transactions/sync modified
       classes: [SyncTransaction]
     - from:
         - POST /v2/accounts/{account_id}/transactions/sync added intercompany_transfer
+        - POST /v2/accounts/{account_id}/transactions/sync modified intercompany_transfer
+        - POST /v2/transactions/sync added intercompany_transfer
+        - POST /v2/transactions/sync modified intercompany_transfer
       classes: [IntercompanyTransfer, SyncIntercompanyTransfer, SyncTransactionIntercompanyTransfer]
     - from:
         - POST /v2/accounts/{account_id}/transactions/sync removed
@@ -225,7 +247,7 @@ contract:
         - GET /v2/accounts/{account_id}/sync_sessions
       classes: [SyncSessionList, SyncSessionListResponse, SyncSessionsPage, 'ruby:OffsetPage']
       own:
-        'ts:sync_sessions': the name of sessions in earlier versions
+        sync_sessions: the name of sessions in earlier versions, still read
         'ruby:items': the name of sessions in earlier versions
         limit: of the request
         offset: of the request
@@ -238,9 +260,11 @@ contract:
       absent:
         GET /v2/accounts/{account_id}/sync_sessions sessions: [accounts_count]
     - from:
+        - GET /v2/accounts/{account_id}/sync_sessions sessions error
         - GET /v2/accounts/{account_id}/sync_sessions/{session_id} error
       classes: [SyncError, SyncSession.error, SyncSessionError]
     - from:
+        - GET /v2/accounts/{account_id}/sync_sessions sessions performance
         - GET /v2/accounts/{account_id}/sync_sessions/{session_id} performance
       classes: [Performance, SyncPerformance, SyncSession.performance, SyncSessionPerformance]
 

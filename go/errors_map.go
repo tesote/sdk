@@ -18,20 +18,27 @@ type envelope struct {
 	RetryAfter json.Number `json:"retry_after"`
 }
 
+func readEnvelope(body []byte) envelope {
+	var env envelope
+	// why: best-effort parse; non-JSON bodies fall through to status-based dispatch.
+	_ = json.Unmarshal(body, &env)
+	return env
+}
+
+// retryAfter is how many seconds the API asks to wait: the header, or else the body
+// says. It is 0 when neither does.
+func retryAfter(header http.Header, env envelope) float64 {
+	if fromHeader := seconds(header.Get("Retry-After")); fromHeader > 0 {
+		return fromHeader
+	}
+	return seconds(env.RetryAfter.String())
+}
+
 // MapAPIError dispatches a non-2xx response into the narrowest typed error.
 // It expects the response body to already be drained into body.
 func MapAPIError(resp *http.Response, body []byte, summary RequestSummary) error {
-	var env envelope
-	// why: best-effort parse; non-JSON bodies fall through to status-based dispatch.
-	if len(body) > 0 {
-		_ = json.Unmarshal(body, &env)
-	}
-
+	env := readEnvelope(body)
 	requestID := resp.Header.Get("X-Request-Id")
-	retryAfter := seconds(resp.Header.Get("Retry-After"))
-	if retryAfter == 0 {
-		retryAfter = seconds(env.RetryAfter.String())
-	}
 
 	message := env.Error
 	if message == "" {
@@ -47,7 +54,7 @@ func MapAPIError(resp *http.Response, body []byte, summary RequestSummary) error
 		HTTPStatus:     resp.StatusCode,
 		RequestID:      requestID,
 		ErrorID:        env.ErrorID,
-		RetryAfter:     retryAfter,
+		RetryAfter:     int(math.Ceil(retryAfter(resp.Header, env))),
 		ResponseBody:   string(body),
 		RequestSummary: summary,
 		Attempts:       1,
@@ -147,14 +154,14 @@ func wrapTyped(base *APIError) error {
 	return base
 }
 
-// seconds reads a number of seconds, rounded up. It is 0 for text that is not a
-// positive number, and the largest int32 for one that is larger.
-func seconds(text string) int {
+// seconds reads a number of seconds. It is 0 for text that is not a positive
+// number, and the largest int32 for one that is larger.
+func seconds(text string) float64 {
 	n, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
 	if (err != nil && !errors.Is(err, strconv.ErrRange)) || !(n > 0) {
 		return 0
 	}
-	return int(math.Min(math.Ceil(n), math.MaxInt32))
+	return math.Min(n, math.MaxInt32)
 }
 
 func fallbackCode(status int) string {

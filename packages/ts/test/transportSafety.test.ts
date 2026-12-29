@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ConfigError,
   InvalidStatusError,
   QueryTimeoutError,
   ServiceUnavailableError,
@@ -7,9 +8,10 @@ import {
   TesoteError,
   TimeoutError,
   TransportError,
+  V2Client,
 } from '../src/index.js';
 import { InMemoryLRUCache, Transport } from '../src/transport.js';
-import { callAt, getHeader, jsonResponse, makeFetchMock, rawResponse } from './helpers.js';
+import { callAt, getBody, getHeader, jsonResponse, makeFetchMock, rawResponse } from './helpers.js';
 
 const FAST = { maxAttempts: 3, baseDelay: 1, maxDelay: 1 };
 
@@ -54,6 +56,50 @@ describe('Transport — what is sent again', () => {
       t.request({ method: 'POST', path: '/v2/accounts/a1/sync', idempotencyKey: 'mine' }),
     ).rejects.toBeInstanceOf(TesoteError);
     expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['HEAD', 2],
+    ['PROPPATCH', 1],
+    ['OPTIONS', 1],
+  ])('sends %s %i time(s) when 503 comes back', async (method, times) => {
+    const { fetch, calls } = makeFetchMock([jsonResponse(503, {}), jsonResponse(200, {})]);
+    const t = new Transport({ apiKey: 'k', fetch, retryPolicy: FAST });
+    const outcome = await t.request({ method, path: '/v2/accounts' }).catch((e: unknown) => e);
+    expect(outcome instanceof ServiceUnavailableError).toBe(times === 1);
+    expect(calls).toHaveLength(times);
+  });
+
+  it.each([0, -1, Number.NaN])('refuses a policy of %d attempts', (maxAttempts) => {
+    const { fetch } = makeFetchMock([]);
+    expect(() => new Transport({ apiKey: 'k', fetch, retryPolicy: { maxAttempts } })).toThrow(
+      ConfigError,
+    );
+  });
+
+  it('sends a sync that moves the position once, whatever its options say', async () => {
+    const opts = { idempotencyKey: 'mine', retrySafe: true, params: { cursor: 'c1' } };
+    for (const send of [
+      (v2: V2Client) => v2.accounts.sync('a1', opts),
+      (v2: V2Client) => v2.transactions.sync('a1', {}, opts),
+      (v2: V2Client) => v2.transactions.sync('a1', { cursor: ' now ' }, opts),
+      (v2: V2Client) => v2.transactions.syncLegacy({ account_id: 'a1' }, opts),
+    ]) {
+      const { fetch, calls } = makeFetchMock([jsonResponse(503, {}), jsonResponse(200, {})]);
+      const v2 = new V2Client({ apiKey: 'k', fetch, retryPolicy: FAST });
+      await expect(send(v2)).rejects.toBeInstanceOf(ServiceUnavailableError);
+      expect(calls).toHaveLength(1);
+      expect(getHeader(callAt(calls, 0), 'Idempotency-Key')).toBe('mine');
+      expect(getBody(callAt(calls, 0))).not.toHaveProperty('cursor', 'c1');
+    }
+  });
+
+  it('refuses a sync with other options', async () => {
+    const { fetch, calls } = makeFetchMock([]);
+    const { transactions } = new V2Client({ apiKey: 'k', fetch });
+    const body = { cursor: 'c0', options: { cursor: 'now' } as object };
+    await expect(transactions.sync('a1', body)).rejects.toBeInstanceOf(ConfigError);
+    expect(calls).toHaveLength(0);
   });
 
   it('sends a POST marked retrySafe again after 503', async () => {

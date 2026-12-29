@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -43,7 +42,8 @@ type Client struct {
 	hasRateLimit  bool
 }
 
-// NewClient builds a Client. Returns *ConfigError if APIKey is empty.
+// NewClient builds a Client. Returns *ConfigError if APIKey is empty, or if
+// RetryPolicy.MaxAttempts is negative.
 func NewClient(opts Options) (*Client, error) {
 	if strings.TrimSpace(opts.APIKey) == "" {
 		return nil, &ConfigError{Field: "APIKey", Message: "must not be empty"}
@@ -65,6 +65,9 @@ func NewClient(opts Options) (*Client, error) {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
+	}
+	if opts.RetryPolicy.MaxAttempts < 0 {
+		return nil, &ConfigError{Field: "RetryPolicy.MaxAttempts", Message: "must be 1 or more, or 0 for the default"}
 	}
 	r63 := opts.RandUint63
 	if r63 == nil {
@@ -140,7 +143,7 @@ func (c *Client) Do(ctx context.Context, method, path string, opts RequestOption
 		return nil, err
 	}
 
-	_, mutating := mutatingMethods[method]
+	mutating := !isRead(method)
 	idempotencyKey := opts.IdempotencyKey
 	if mutating && idempotencyKey == "" {
 		idempotencyKey, err = c.newIdempotencyKey()
@@ -222,17 +225,12 @@ type exchange struct {
 
 func (c *Client) sendWithRetries(ctx context.Context, call *exchange) (*Response, error) {
 	for attempt := 1; ; attempt++ {
-		resp, err := c.sendOnce(ctx, call, attempt)
+		resp, retryAfter, err := c.sendOnce(ctx, call, attempt)
 		if err == nil {
 			return resp, nil
 		}
 		if attempt >= c.retry.MaxAttempts || !shouldRetry(err, call.mayRepeat) {
 			return nil, err
-		}
-		retryAfter := 0
-		var apiErr *APIError
-		if errors.As(err, &apiErr) {
-			retryAfter = apiErr.RetryAfter
 		}
 		if sleepErr := c.sleep(ctx, c.backoff(attempt, retryAfter)); sleepErr != nil {
 			return nil, sleepErr
@@ -241,8 +239,8 @@ func (c *Client) sendWithRetries(ctx context.Context, call *exchange) (*Response
 }
 
 // sendOnce sends the request and reads the whole answer. A status that is not
-// 2xx is an error.
-func (c *Client) sendOnce(ctx context.Context, call *exchange, attempt int) (*Response, error) {
+// 2xx is an error, with the seconds the API asks to wait, or 0.
+func (c *Client) sendOnce(ctx context.Context, call *exchange, attempt int) (*Response, float64, error) {
 	if _, bounded := ctx.Deadline(); !bounded && c.ownsHTTPClient {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, DefaultTimeout)
@@ -254,7 +252,7 @@ func (c *Client) sendOnce(ctx context.Context, call *exchange, attempt int) (*Re
 	}
 	req, err := http.NewRequestWithContext(ctx, call.method, call.url, bodyReader)
 	if err != nil {
-		return nil, &ConfigError{Field: "request", Message: err.Error()}
+		return nil, 0, &ConfigError{Field: "request", Message: err.Error()}
 	}
 	req.Header = call.headers.Clone()
 	if !call.mayRepeat {
@@ -271,12 +269,12 @@ func (c *Client) sendOnce(ctx context.Context, call *exchange, attempt int) (*Re
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, failed(call.method, err)
+		return nil, 0, failed(call.method, err)
 	}
 	body, err := readAll(resp.Body)
 	_ = resp.Body.Close()
 	if err != nil {
-		return nil, failed("read body", err)
+		return nil, 0, failed("read body", err)
 	}
 
 	c.captureRateLimit(resp.Header)
@@ -286,9 +284,9 @@ func (c *Client) sendOnce(ctx context.Context, call *exchange, attempt int) (*Re
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := MapAPIError(resp, body, call.summary)
 		setAttempts(apiErr, attempt)
-		return nil, apiErr
+		return nil, retryAfter(resp.Header, readEnvelope(body)), apiErr
 	}
-	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: body, RequestID: requestID, Attempts: attempt}, nil
+	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: body, RequestID: requestID, Attempts: attempt}, 0, nil
 }
 
 // readAnswer checks the JSON body of a success for the keys it must have, and
@@ -307,11 +305,12 @@ func readAnswer(resp *Response, opts RequestOptions, summary RequestSummary) err
 	}
 	if len(opts.RequiredKeys) > 0 {
 		var answer any
-		// why: an empty or broken body has none of the keys, which the error below says
-		_ = json.Unmarshal(resp.Body, &answer)
+		if err := json.Unmarshal(resp.Body, &answer); err != nil && len(resp.Body) > 0 {
+			return unreadable(fmt.Sprintf("%s %s: the answer is not JSON: %v", summary.Method, summary.Path, err))
+		}
 		for _, key := range opts.RequiredKeys {
 			if !hasKey(answer, strings.Split(key, ".")) {
-				return unreadable(fmt.Sprintf("%s %s answered without %q", summary.Method, summary.Path, key))
+				return unreadable(fmt.Sprintf("%s %s answered without a valid %q", summary.Method, summary.Path, key))
 			}
 		}
 	}
@@ -324,24 +323,34 @@ func readAnswer(resp *Response, opts RequestOptions, summary RequestSummary) err
 	return nil
 }
 
-// hasKey reports whether value has a value at path, in every entry of the lists on the way.
-func hasKey(value any, path []string) bool {
-	if len(path) == 0 {
-		return value != nil
-	}
-	object, ok := value.(map[string]any)
+// hasKey reports whether the answer has the key at path; see RequestOptions.RequiredKeys.
+func hasKey(answer any, path []string) bool {
+	object, ok := answer.(map[string]any)
 	if !ok {
 		return false
 	}
-	inside := object[path[0]]
-	list, ok := inside.([]any)
-	if !ok || len(path) == 1 {
-		return hasKey(inside, path[1:])
-	}
-	for _, entry := range list {
-		if !hasKey(entry, path[1:]) {
-			return false
+	key, rest := path[0], path[1:]
+	value := object[strings.TrimRight(key, "[]{}#")]
+	switch {
+	case strings.HasSuffix(key, "[]"):
+		list, ok := value.([]any)
+		for _, entry := range list {
+			if len(rest) > 0 {
+				ok = ok && hasKey(entry, rest)
+			} else {
+				_, isObject := entry.(map[string]any)
+				ok = ok && isObject
+			}
 		}
+		return ok
+	case strings.HasSuffix(key, "{}"):
+		_, ok := value.(map[string]any)
+		return ok
+	case strings.HasSuffix(key, "#"):
+		number, ok := value.(float64)
+		return ok && number >= 1
+	case len(rest) > 0:
+		return hasKey(value, rest)
 	}
-	return true
+	return value != nil
 }

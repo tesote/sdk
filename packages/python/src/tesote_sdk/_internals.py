@@ -24,6 +24,8 @@ from typing import (
     runtime_checkable,
 )
 
+from .errors import ConfigError
+
 JsonType = Union[Dict[str, Any], List[Any], str, int, float, bool, None]
 LoggerCallback = Callable[[Mapping[str, Any]], None]
 
@@ -92,6 +94,10 @@ class InMemoryLRUCache:
             self._store.popitem(last=False)
 
 
+class _NoAttemptError(ConfigError, ValueError):
+    """A ``ValueError`` too: that is what earlier versions raise."""
+
+
 class RetryPolicy:
     """Configurable retry policy. Defaults match docs/architecture/transport.md."""
 
@@ -102,7 +108,7 @@ class RetryPolicy:
         max_delay: float = 8.0,
     ) -> None:
         if max_attempts < 1:
-            raise ValueError("max_attempts must be >= 1")
+            raise _NoAttemptError("max_attempts must be 1 or more", error_code="INVALID_ARGUMENT")
         self.max_attempts = max_attempts
         self.base_delay = base_delay
         self.max_delay = max_delay
@@ -137,26 +143,31 @@ def missing_key(answer: JsonType, keys: Sequence[str]) -> Optional[str]:
     return next((key for key in keys if not _has_key(answer, key.split("."))), None)
 
 
-def _has_key(value: Any, path: List[str]) -> bool:
-    if not path:
-        return value is not None
-    if not isinstance(value, dict):
+def _has_key(answer: Any, path: List[str]) -> bool:
+    if not isinstance(answer, dict):
         return False
-    inside, rest = value.get(path[0]), path[1:]
-    if rest and isinstance(inside, list):
-        return all(_has_key(entry, rest) for entry in inside)
-    return _has_key(inside, rest)
+    key, rest = path[0], path[1:]
+    value = answer.get(key.rstrip("[]{}#"))
+    if key.endswith("[]"):
+        return isinstance(value, list) and all(
+            isinstance(entry, dict) and (not rest or _has_key(entry, rest)) for entry in value
+        )
+    if key.endswith("{}"):
+        return isinstance(value, dict)
+    if key.endswith("#"):
+        return isinstance(value, (int, float)) and value is not True and value >= 1
+    return _has_key(value, rest) if rest else value is not None
 
 
-def parse_seconds(value: Any) -> Optional[int]:
-    """A number of seconds, rounded up; ``None`` for what is no such number."""
+def parse_seconds(value: Any) -> Optional[float]:
+    """A number of seconds; ``None`` for what is no such number."""
     try:
         seconds = float(value)
     except (TypeError, ValueError):
         return None
     if math.isnan(seconds) or seconds < 0:
         return None
-    return math.ceil(min(seconds, sys.maxsize))
+    return min(seconds, float(sys.maxsize))
 
 
 def redact_bearer(api_key: str) -> str:

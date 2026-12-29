@@ -5,7 +5,7 @@ namespace Tesote.Sdk.Internal;
 
 /// <summary>
 /// Request parameters by their name in the API. Skips null entries so callers
-/// don't have to gate every <c>Add</c> on a null check.
+/// don't have to gate every <c>Add</c> on a null check, and refuses one name with two values.
 /// </summary>
 internal sealed class Params
 {
@@ -18,9 +18,9 @@ internal sealed class Params
 
     public Params Add(string key, object? value)
     {
-        if (value is not null)
+        if (value is not null && !_values.TryAdd(key, value) && !_values[key].Equals(value))
         {
-            _values[key] = value;
+            throw new ConfigException($"{key} is given twice, with different values");
         }
         return this;
     }

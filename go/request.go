@@ -12,11 +12,10 @@ import (
 	"time"
 )
 
-var mutatingMethods = map[string]struct{}{
-	http.MethodPost:   {},
-	http.MethodPut:    {},
-	http.MethodPatch:  {},
-	http.MethodDelete: {},
+// isRead reports whether the method changes nothing on the server. Any other
+// method, an unknown one included, is taken to change something.
+func isRead(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
 }
 
 // RequestOptions tunes a single transport call.
@@ -33,11 +32,14 @@ type RequestOptions struct {
 	// Out, if non-nil and the response is 2xx, decodes the JSON response into it.
 	Out any
 	// RetrySafe says that sending this mutation twice changes nothing on the
-	// server, so it may go out again when its answer is lost. Reads always may.
+	// server, so it may go out again when its answer is lost. A GET or a HEAD
+	// always may.
 	RetrySafe bool
-	// RequiredKeys are the keys a JSON answer must have, and not as null; an
-	// answer without one is an error and is not cached. "results.account_id" is
-	// the key account_id of results, or of every entry when results is a list.
+	// RequiredKeys are the keys the answer must have, and not as null. With them
+	// the body has to be JSON, whatever media type the answer names. An answer
+	// without one is an error and is not cached. "results[]" is a list of objects,
+	// "account{}" an object, "per_page#" a number of 1 or more, and
+	// "results[].account_id" the key account_id of every entry of results.
 	RequiredKeys []string
 }
 

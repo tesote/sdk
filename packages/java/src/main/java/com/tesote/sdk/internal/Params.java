@@ -7,7 +7,8 @@ import java.util.Map;
 
 /**
  * Request parameters by their name in the API. Skips null values so callers
- * don't have to gate every {@code .put} on a not-null check.
+ * don't have to gate every {@code .put} on a not-null check, and refuses one name with
+ * two values.
  */
 public final class Params {
     /** Rows per page when neither limit nor per_page is given. */
@@ -18,7 +19,11 @@ public final class Params {
     public static Params of() { return new Params(); }
 
     public Params put(String key, Object value) {
-        if (value != null) values.put(key, value);
+        if (value == null) return this;
+        Object given = values.putIfAbsent(key, value);
+        if (given != null && !given.equals(value)) {
+            throw new ConfigException(key + " is given twice, with different values");
+        }
         return this;
     }
 

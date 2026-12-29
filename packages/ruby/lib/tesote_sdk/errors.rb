@@ -121,18 +121,23 @@ module TesoteSdk
       "HTTP #{response.code} #{response.message}"
     end
 
+    # The seconds that the API asks to wait, rounded up; nil when it does not say.
     def self.parse_retry_after(response, envelope_value)
-      whole_seconds(response['retry-after']) || whole_seconds(envelope_value)
+      retry_wait(response, envelope_value)&.ceil
     end
 
-    # A number of seconds, rounded up; nil for what is no such number.
-    def self.whole_seconds(value)
+    # .parse_retry_after to the fraction, which is how long the transport waits.
+    def self.retry_wait(response, envelope_value)
+      parse_seconds(response['retry-after']) || parse_seconds(envelope_value)
+    end
+
+    def self.parse_seconds(value)
       seconds = Float(value, exception: false)
       return if seconds.nil? || seconds.nan? || seconds.negative?
 
-      seconds.infinite? ? Float::MAX.to_i : seconds.ceil
+      [seconds, Float::MAX].min
     end
-    private_class_method :whole_seconds
+    private_class_method :parse_seconds
   end
 
   # 401

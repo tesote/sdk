@@ -21,6 +21,49 @@ RSpec.describe TesoteSdk::Transport do
     end
   end
 
+  it 'sends nothing by a method it does not know' do
+    answer_with({})
+    expect { transport.request('PROPPATCH', 'accounts') }.to raise_error(ArgumentError)
+    expect(sent).to be_empty
+  end
+
+  [0, -1, nil].each do |attempts|
+    it "refuses a budget of #{attempts.inspect} attempts" do
+      expect { client(max_attempts: attempts) }.to raise_error(TesoteSdk::ConfigError, /max_attempts/)
+    end
+  end
+
+  {
+    'account sync' => ->(v2, opts) { v2.accounts.sync('a1', opts: opts) },
+    'sync' => ->(v2, opts) { v2.transactions.sync('a1', opts: opts) },
+    'sync from now' => ->(v2, opts) { v2.transactions.sync('a1', cursor: ' now ', opts: opts) },
+    'older sync' => ->(v2, opts) { v2.transactions.sync_legacy(account_id: 'a1', opts: opts) }
+  }.each do |name, call|
+    it "sends an #{name} that moves the position once, whatever the options say" do
+      answer_with([503, {}], {})
+      expect { call.call(client, { retry_safe: true, idempotency_key: 'mine' }) }
+        .to raise_error(TesoteSdk::ServiceUnavailableError)
+      expect(sent.size).to eq(1)
+      expect(sent.first.headers['Idempotency-Key']).to eq('mine')
+    end
+  end
+
+  it 'does not repeat a sync from a cursor when the options forbid it' do
+    answer_with([503, {}], {})
+    expect { client.transactions.sync('a1', cursor: 'c0', opts: { retry_safe: false }) }
+      .to raise_error(TesoteSdk::ServiceUnavailableError)
+    expect(sent.size).to eq(1)
+  end
+
+  [{ cursor: 'now' }, { 'count' => 5 }, { include_running_balance: true }].each do |options|
+    it "refuses a sync with #{options} in options" do
+      expect { client.transactions.sync('a1', cursor: 'c0', options: options) }
+        .to raise_error(TesoteSdk::ConfigError, /#{options.keys.first}/)
+      expect { client.transactions.sync_legacy(account_id: 'a1', options: options) }
+        .to raise_error(TesoteSdk::ConfigError)
+    end
+  end
+
   it 'sends a POST marked retry_safe again' do
     answer_with([503, {}], [504, {}], {})
     transport.request('POST', 'transactions/bulk', body: {}, opts: { retry_safe: true })

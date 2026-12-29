@@ -14,6 +14,8 @@ const (
 
 // RetryPolicy controls retry behavior. Zero value yields the documented defaults.
 type RetryPolicy struct {
+	// MaxAttempts counts the first one too. Zero means the default; NewClient
+	// returns a *ConfigError for a negative number.
 	MaxAttempts int
 	BaseDelay   time.Duration
 	MaxDelay    time.Duration
@@ -21,7 +23,7 @@ type RetryPolicy struct {
 
 func (p RetryPolicy) normalized() RetryPolicy {
 	out := p
-	if out.MaxAttempts < 1 {
+	if out.MaxAttempts == 0 {
 		out.MaxAttempts = defaultMaxAttempts
 	}
 	if out.BaseDelay <= 0 {

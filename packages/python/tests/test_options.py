@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 
 from tesote_sdk._operations import OPERATIONS
+from tesote_sdk.errors import ConfigError
 from tesote_sdk.transport import Transport
 from tesote_sdk.v1.accounts import AccountsResource as V1Accounts
 from tesote_sdk.v1.transactions import TransactionsResource as V1Transactions
@@ -23,7 +24,7 @@ from .conftest import ok_response
 ANY_ANSWER: Dict[str, Any] = {
     **{key: [] for key in ("accounts", "transactions", "sessions", "results")},
     **{key: [] for key in ("added", "modified", "removed")},
-    "pagination": {},
+    "pagination": {"has_more": False, "total_count": 0, "total_pages": 0},
     "sync_session_id": "s1",
     "has_more": False,
 }
@@ -109,3 +110,16 @@ def test_bulk_has_no_other_option() -> None:
     names = set(inspect.signature(TransactionsResource.bulk).parameters)
     sent = {"page", "per_page", "start_date", "end_date", "idempotency_key"}
     assert names == {"self", "account_ids", "limit", "offset", *sent}
+
+
+def test_search_refuses_one_name_with_two_values() -> None:
+    transport, opener = make_transport([ok_response(ANY_ANSWER)])
+    transactions = TransactionsResource(transport)
+    for filters in ({"q": "b"}, {"account_id": "a2"}, {"tesote_account_id": "a2"}, {"limit": 5}):
+        with pytest.raises(ConfigError):
+            transactions.search("a", account_id="a1", limit=10, filters=filters)
+    transactions.search("a", account_id="a1", filters={"q": "a", "account_id": None})
+    assert dict(parse_qsl(urlsplit(opener.calls[0]["url"]).query)) == {
+        "q": "a",
+        "tesote_account_id": "a1",
+    }

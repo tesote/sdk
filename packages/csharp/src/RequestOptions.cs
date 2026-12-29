@@ -25,8 +25,8 @@ public sealed class RequestOptions
     public string? IdempotencyKey { get; set; }
 
     /// <summary>
-    /// Whether the request may be sent again when its answer is lost. Null: yes for a read, no for a
-    /// mutation. The API does not read Idempotency-Key, so a key does not make a request safe.
+    /// Whether the request may be sent again when its answer is lost. Null: yes for a GET or a HEAD, no for
+    /// the rest. The API does not read Idempotency-Key, so a key does not make a request safe.
     /// </summary>
     public bool? RetrySafe { get; set; }
 
@@ -37,9 +37,10 @@ public sealed class RequestOptions
     public IReadOnlyDictionary<string, string>? ExtraHeaders { get; set; }
 
     /// <summary>
-    /// Keys a JSON answer must have, and not as null; an answer without one throws a
-    /// <see cref="Errors.TransportException"/> and is not cached. <c>results.account_id</c> is the key
-    /// account_id of results, or of every entry when results is a list.
+    /// Keys the answer must have, and not as null; an answer without one throws a
+    /// <see cref="Errors.TransportException"/> and is not cached. <c>results[]</c> is a list of objects,
+    /// <c>account{}</c> an object, <c>per_page#</c> a number of 1 or more, and
+    /// <c>results[].account_id</c> the key account_id of every entry of results.
     /// </summary>
     public IReadOnlyList<string> RequiredKeys { get; set; } = [];
 

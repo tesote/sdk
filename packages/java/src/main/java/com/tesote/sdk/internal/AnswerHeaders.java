@@ -23,17 +23,16 @@ public final class AnswerHeaders {
     }
 
     /** Seconds to wait, from the header or else the error envelope; null when neither says. */
-    public static Integer retryAfter(HttpResponse<?> response, JsonNode envelope) {
-        Integer fromHeader = parseSeconds(first(response, "Retry-After"));
+    public static Double retryAfter(HttpResponse<?> response, JsonNode envelope) {
+        Double fromHeader = parseSeconds(first(response, "Retry-After"));
         return fromHeader != null ? fromHeader : parseSeconds(envelope.path("retry_after").asText(null));
     }
 
-    /** Rounded up; the largest int for a number that is larger. */
-    private static Integer parseSeconds(String raw) {
+    private static Double parseSeconds(String raw) {
         if (raw == null || raw.isBlank()) return null;
         try {
             double seconds = Double.parseDouble(raw.trim());
-            return seconds >= 0 ? (int) Math.min(Math.ceil(seconds), Integer.MAX_VALUE) : null;
+            return seconds >= 0 ? seconds : null;
         } catch (NumberFormatException e) {
             return null;
         }

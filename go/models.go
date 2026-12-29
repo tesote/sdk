@@ -340,6 +340,22 @@ type SyncSessionListResponse struct {
 	HasMore bool `json:"has_more"`
 }
 
+// UnmarshalJSON also reads sync_sessions, the name of sessions in earlier versions.
+func (r *SyncSessionListResponse) UnmarshalJSON(data []byte) error {
+	type plain SyncSessionListResponse
+	read := struct {
+		*plain
+		Earlier []SyncSession `json:"sync_sessions"`
+	}{plain: (*plain)(r)}
+	if err := json.Unmarshal(data, &read); err != nil {
+		return err
+	}
+	if read.Earlier != nil {
+		r.SyncSessions = read.Earlier
+	}
+	return nil
+}
+
 // AccountSyncResponse is the 202 response from POST /v2/accounts/{id}/sync.
 type AccountSyncResponse struct {
 	Message       string `json:"message"`
@@ -370,6 +386,22 @@ type BulkResultEntry struct {
 // BulkTransactionsResponse wraps POST /v2/transactions/bulk.
 type BulkTransactionsResponse struct {
 	BulkResults []BulkResultEntry `json:"results"`
+}
+
+// UnmarshalJSON also reads bulk_results, the name of results in earlier versions.
+func (r *BulkTransactionsResponse) UnmarshalJSON(data []byte) error {
+	type plain BulkTransactionsResponse
+	read := struct {
+		*plain
+		Earlier []BulkResultEntry `json:"bulk_results"`
+	}{plain: (*plain)(r)}
+	if err := json.Unmarshal(data, &read); err != nil {
+		return err
+	}
+	if read.Earlier != nil {
+		r.BulkResults = read.Earlier
+	}
+	return nil
 }
 
 // SearchTransactionsResponse wraps GET /v2/transactions/search.

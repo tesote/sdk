@@ -22,13 +22,15 @@ final class TransactionSync
         array $body,
         ?string $idempotencyKey,
     ): SyncResult {
-        $options = $body['options'] ?? [];
-        if (is_array($options) && ($options['include_running_balance'] ?? false)) {
-            throw new ConfigException('include_running_balance is not a parameter: a setting of the workspace decides');
+        foreach ((array) ($body['options'] ?? []) as $name => $value) {
+            // why: false asks for nothing, so there is nothing to refuse.
+            if ($value !== null && $value !== false) {
+                throw new ConfigException("options has no $name: " . ($name === 'include_running_balance'
+                    ? 'a setting of the workspace decides'
+                    : 'give it beside options'));
+            }
         }
-        if ($options === [] || $options === ['include_running_balance' => false]) {
-            unset($body['options']);
-        }
+        unset($body['options']);
         $cursor = trim((string) ($body['cursor'] ?? ''));
         return SyncResult::fromArray(Operations::call(
             $transport,

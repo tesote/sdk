@@ -29,9 +29,9 @@ import {
   classifyFetchError,
   DEFAULT_BASE_URL,
   DEFAULT_RETRY_POLICY,
-  MUTATING_METHODS,
   mayRetryStatus,
   missingKey,
+  READS,
   readRateLimit,
   retryDelay,
   safeJsonParse,
@@ -96,6 +96,12 @@ export class Transport {
     this.connectTimeout = opts.connectTimeout ?? 5_000;
     this.readTimeout = opts.readTimeout ?? 30_000;
     this.retryPolicy = { ...DEFAULT_RETRY_POLICY, ...(opts.retryPolicy ?? {}) };
+    if (!(this.retryPolicy.maxAttempts >= 1)) {
+      throw new ConfigError({
+        errorCode: 'INVALID_ARGUMENT',
+        message: 'retryPolicy.maxAttempts must be 1 or more',
+      });
+    }
     this.cacheBackend = opts.cacheBackend ?? new InMemoryLRUCache();
     this.fetchImpl = fetchFn.bind(globalThis);
     this.log = opts.log;
@@ -107,7 +113,7 @@ export class Transport {
     const qs = buildQueryString(opts.query);
     const path = opts.path.startsWith('/') ? opts.path : `/${opts.path}`;
     const url = `${this.baseUrl}${path}${qs}`;
-    const isMutation = MUTATING_METHODS.has(method);
+    const isMutation = !READS.has(method);
 
     const cacheOpts: CacheOptions | false = opts.cache ?? false;
     const cacheEnabled =
@@ -119,12 +125,12 @@ export class Transport {
     const headers = this.buildHeaders(opts, isMutation);
     const cacheKey = cacheEnabled ? this.cacheKey(method, path, qs, headers) : null;
     const requiredKeys = opts.requiredKeys ?? [];
+    const responseType = opts.responseType ?? 'auto';
 
     if (cacheKey !== null) {
       const hit = await this.cacheBackend.get(cacheKey);
-      const answer = hit === null ? null : this.responseFromCache<T>(hit);
-      // why: an entry stored by a call that required fewer keys is no answer to this one.
-      if (answer !== null && missingKey(answer.data, requiredKeys) === undefined) return answer;
+      const answer = hit === null ? null : this.fromCache<T>(hit, responseType, requiredKeys);
+      if (answer !== null) return answer;
     }
 
     const bodyString =
@@ -142,7 +148,7 @@ export class Transport {
       cacheOpts,
       isMutation,
       retrySafe: opts.retrySafe ?? !isMutation,
-      responseType: opts.responseType ?? 'auto',
+      responseType,
       requiredKeys,
       readTimeout: opts.readTimeout ?? this.readTimeout,
       connectTimeout: opts.connectTimeout ?? this.connectTimeout,
@@ -163,8 +169,8 @@ export class Transport {
   }
 
   /**
-   * Raises when a body that says it is JSON is not, or lacks a required key: half an answer is
-   * not an empty one.
+   * Raises when a body that has to be JSON is not, or lacks a required key: half an answer is not
+   * an empty one.
    */
   private decodeBody(
     text: string,
@@ -184,7 +190,8 @@ export class Transport {
         cause,
       });
     let data: unknown = text.length === 0 ? null : text;
-    if (data !== null && contentType?.includes('application/json') === true) {
+    const isJson = requiredKeys.length > 0 || contentType?.includes('application/json') === true;
+    if (data !== null && isJson) {
       try {
         data = JSON.parse(text) as unknown;
       } catch (cause) {
@@ -194,7 +201,7 @@ export class Transport {
     const missing = missingKey(data, requiredKeys);
     if (missing !== undefined) {
       const { method, path } = failed.summary ?? {};
-      throw invalid(`to ${method} ${path} without "${missing}"`);
+      throw invalid(`to ${method} ${path} without a valid "${missing}"`);
     }
     return data;
   }
@@ -211,15 +218,20 @@ export class Transport {
     return summary;
   }
 
-  private responseFromCache<T>(hit: {
-    body: string;
-    contentType: string | null;
-  }): ResponseEnvelope<T> {
-    const data = this.decodeBody(hit.body, hit.contentType, 'auto', [], {
-      httpStatus: 200,
-      requestId: null,
-      summary: null,
-    }) as T;
+  /** Null when the entry, stored by a call that asked for something else, does not answer this one. */
+  private fromCache<T>(
+    hit: { body: string; contentType: string | null },
+    responseType: 'auto' | 'text',
+    requiredKeys: readonly string[],
+  ): ResponseEnvelope<T> | null {
+    const stored = { httpStatus: 200, requestId: null, summary: null };
+    let data: T;
+    try {
+      data = this.decodeBody(hit.body, hit.contentType, responseType, requiredKeys, stored) as T;
+    } catch (err) {
+      if (err instanceof TransportError) return null;
+      throw err;
+    }
     const headers = new Headers();
     if (hit.contentType !== null) headers.set('content-type', hit.contentType);
     return {

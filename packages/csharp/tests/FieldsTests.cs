@@ -28,7 +28,7 @@ public sealed class FieldsTests
     [Fact]
     public async Task List()
     {
-        _api.Answer("{\"total\":10000,\"total_capped\":true,\"transactions\":[],\"pagination\":{}}");
+        _api.Answer("{\"total\":10000,\"total_capped\":true,\"transactions\":[],\"pagination\":{\"has_more\":false,\"total_count\":0,\"total_pages\":0}}");
         Assert.True((await Transactions.ListForAccountAsync("a1")).TotalCapped);
     }
 

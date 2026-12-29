@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\Errors;
 
+use Tesote\Sdk\Internal\RetryAfter;
 use Throwable;
 
 /**
@@ -36,7 +37,7 @@ class ApiException extends TesoteException
         $errorId = is_string($envelope['error_id'] ?? null)
             ? (string) $envelope['error_id']
             : null;
-        $retryAfter = self::pickRetryAfter($envelope, $headers);
+        $seconds = RetryAfter::seconds($headers, $rawBody);
         $requestId = $headers['x-request-id'] ?? null;
 
         $class = self::dispatch($errorCode, $status);
@@ -47,7 +48,7 @@ class ApiException extends TesoteException
             $status,
             $requestId,
             $errorId,
-            $retryAfter,
+            $seconds === null ? null : (int) ceil($seconds),
             $rawBody,
             $requestSummary,
             $attempts,
@@ -69,21 +70,6 @@ class ApiException extends TesoteException
             return [];
         }
         return is_array($decoded) ? $decoded : [];
-    }
-
-    /**
-     * @param array<string, mixed>  $envelope
-     * @param array<string, string> $headers
-     */
-    private static function pickRetryAfter(array $envelope, array $headers): ?int
-    {
-        foreach ([$headers['retry-after'] ?? null, $envelope['retry_after'] ?? null] as $seconds) {
-            if (is_numeric($seconds) && $seconds >= 0) {
-                // why: a number that is larger than any int would wrap around when cast.
-                return (int) min(ceil((float) $seconds), 2 ** 31 - 1);
-            }
-        }
-        return null;
     }
 
     /**

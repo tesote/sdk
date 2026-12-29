@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Mapping, Optional
+from typing import Any, Iterator, List, Mapping, Optional
 
-from .._operations import call, invalid_argument, send, to_page
+from .._operations import call, invalid_argument, merge, send, to_page
 from .._pagination import follow_cursor
 from ..models import (
     BulkResult,
@@ -271,20 +271,13 @@ class TransactionsResource:
         ``filters`` are those of :meth:`list_for_account` but ``scope`` and the cursors, which
         a search does not have and which raise a ``ConfigError``. ``limit`` is another name for
         ``per_page`` (up to 250). ``offset`` is sent as ``page``, so it must be a multiple of
-        ``limit``.
+        ``limit``. A name given both here and in ``filters`` raises a ``ConfigError``, unless
+        the two values are the same.
         """
-        params: Dict[str, Any] = {
-            "q": q,
-            "account_id": account_id,
-            "limit": limit,
-            "offset": offset,
-            **(filters or {}),
-        }
-        account = params.pop("account_id")
-        if account is not None and params.get("tesote_account_id") is not None:
-            raise invalid_argument("give tesote_account_id or account_id, not both")
-        if account is not None:
-            params["tesote_account_id"] = account
+        params = merge(
+            {"q": q, "account_id": account_id, "limit": limit, "offset": offset}, filters or {}
+        )
+        params = merge({"tesote_account_id": params.pop("account_id", None)}, params)
         body = call(
             self._transport,
             "GET /v2/transactions/search",

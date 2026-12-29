@@ -25,17 +25,16 @@ internal static class AnswerHeaders
         ParseResetAt(First(response, "X-RateLimit-Reset")));
 
     /// <summary>Seconds to wait, from the header or else the error envelope; null when neither says.</summary>
-    public static int? RetryAfter(HttpResponseMessage response, JsonObject? envelope)
+    public static double? RetryAfter(HttpResponseMessage response, JsonObject? envelope)
     {
         var inBody = envelope?["retry_after"];
         return ParseSeconds(First(response, "Retry-After"))
             ?? (inBody?.GetValueKind() == JsonValueKind.Number ? ParseSeconds(inBody.ToJsonString()) : null);
     }
 
-    /// <summary>Rounded up; the largest int for a number that is larger.</summary>
-    private static int? ParseSeconds(string? raw)
+    private static double? ParseSeconds(string? raw)
         => double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds >= 0
-            ? (int)Math.Min(Math.Ceiling(seconds), int.MaxValue)
+            ? seconds
             : null;
 
     private static int ParseInt(string? raw)

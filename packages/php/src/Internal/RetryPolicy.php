@@ -16,7 +16,8 @@ use Tesote\Sdk\Http\CurlResult;
  */
 final class RetryPolicy
 {
-    private const MUTATING_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
+    /** The methods that change nothing on the server; any other is taken to change something. */
+    private const READS = ['GET', 'HEAD'];
     private const RETRIABLE_STATUSES = [502, 503, 504];
     /** Sending these again at once cannot succeed. */
     private const FINAL_CODES = ['QUERY_TIMEOUT', 'SYNC_RATE_LIMIT_EXCEEDED'];
@@ -29,7 +30,7 @@ final class RetryPolicy
 
     public static function isMutating(string $method): bool
     {
-        return in_array($method, self::MUTATING_METHODS, true);
+        return !in_array($method, self::READS, true);
     }
 
     public static function shouldRetryAnswer(ApiException $error, bool $retrySafe): bool

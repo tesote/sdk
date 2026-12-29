@@ -13,8 +13,8 @@ export interface TransactionCategory {
 export interface TransactionCounterparty {
   name: string;
   /** Your own identifier of the counterparty. */
-  external_identifier: string | null;
-  email: string | null;
+  external_identifier?: string | null;
+  email?: string | null;
 }
 
 export interface TransactionData {
@@ -22,7 +22,7 @@ export interface TransactionData {
   currency: string;
   description: string;
   /** A second description, from the banks that give one. */
-  description_2: string | null;
+  description_2?: string | null;
   transaction_date: string;
   created_at: string | null;
   created_at_date: string | null;

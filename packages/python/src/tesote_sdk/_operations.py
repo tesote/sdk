@@ -110,6 +110,10 @@ OPERATIONS: Dict[str, List[str]] = {
 _DEFAULT_PER_PAGE = 50
 
 
+# What the API takes no less than one of.
+_SIZES = ("per_page", "limit")
+
+
 def invalid_argument(message: str) -> ConfigError:
     return ConfigError(message, error_code="INVALID_ARGUMENT")
 
@@ -131,6 +135,9 @@ def send(
             raise invalid_argument(
                 f"{operation} has no parameter {name}; the API would ignore it"
             )
+    for name in _SIZES:
+        if isinstance(given.get(name), (int, float)) and given[name] < 1:
+            raise invalid_argument(f"{name} must be 1 or more")
     return transport.request(
         method,
         _fill_path(template, ids),
@@ -164,6 +171,18 @@ def call(
     )
     # why: the transport returns no answer without its keys, and only an object has keys
     return cast(Dict[str, Any], response.json)
+
+
+def merge(named: Mapping[str, Any], others: Mapping[str, Any]) -> Dict[str, Any]:
+    """The arguments of a method and those given in a mapping, as one.
+
+    Raises when both have a name, with different values.
+    """
+    given = {name: value for name, value in named.items() if value is not None}
+    for name, value in others.items():
+        if value is not None and given.setdefault(name, value) != value:
+            raise invalid_argument(f"{name} is given twice, with different values")
+    return given
 
 
 def _query_value(value: Any) -> Any:

@@ -97,8 +97,8 @@ describe('transactions.search', () => {
     const { client } = v2(answer(['t1']));
     const r = await client.transactions.search({ q: 'coffee' });
     expect(r.total).toBe(10000);
-    expect(r.pagination.total_pages).toBe(9);
-    expect(r.pagination.total_capped).toBe(true);
+    expect(r.pagination?.total_pages).toBe(9);
+    expect(r.pagination?.total_capped).toBe(true);
     expect(r.transactions[0]?.data.description_2).toBe('branch 7');
     expect(r.transactions[0]?.counterparty?.external_identifier).toBe('c-1');
   });
@@ -137,16 +137,20 @@ describe('transactions.bulk', () => {
     const { client } = v2(answer(['t1', 't2'], 2));
     const r = await client.transactions.bulk({ account_ids: ['a1'], per_page: 2 });
     for (const results of [r.results, r.bulk_results]) {
-      expect(results[0]?.transactions.map((t) => t.id)).toEqual(['t1', 't2']);
-      expect(results[0]?.total).toBe(2);
-      expect(results[0]?.pagination).toMatchObject({ has_more: true, per_page: 2, total_pages: 6 });
+      expect(results?.[0]?.transactions.map((t) => t.id)).toEqual(['t1', 't2']);
+      expect(results?.[0]?.total).toBe(2);
+      expect(results?.[0]?.pagination).toMatchObject({
+        has_more: true,
+        per_page: 2,
+        total_pages: 6,
+      });
     }
   });
 
   it('says there is no more when the page is not full', async () => {
     const { client } = v2(answer(['t1'], 2));
     const r = await client.transactions.bulk({ account_ids: ['a1'] });
-    expect(r.results[0]?.pagination.has_more).toBe(false);
+    expect(r.results?.[0]?.pagination.has_more).toBe(false);
   });
 
   it('sends limit and offset as a page', async () => {
@@ -304,7 +308,7 @@ describe('syncSessions', () => {
   it('list reads sessions and fills the page from the request', async () => {
     const { client } = v2(answer(['s1', 's2']));
     const r = await client.syncSessions.list('a1', { limit: 2, offset: 4 });
-    expect(r.sessions.map((s) => s.id)).toEqual(['s1', 's2']);
+    expect(r.sync_sessions.map((s) => s.id)).toEqual(['s1', 's2']);
     expect(r.sync_sessions).toEqual(r.sessions);
     expect(r).toMatchObject({ total: 2, limit: 2, offset: 4, has_more: true });
   });

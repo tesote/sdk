@@ -14,8 +14,9 @@ use Tesote\Sdk\V2\Client;
 /** Every option of every method reaches the wire under its name, and nothing else does. */
 final class OptionsTest extends TestCaseBase
 {
+    private const PAGE = ['total_count' => 0, 'total_pages' => 0, 'has_more' => false];
     private const ANY_ANSWER = [
-        'accounts' => [], 'transactions' => [], 'sessions' => [], 'results' => [], 'pagination' => ['page' => 1],
+        'accounts' => [], 'transactions' => [], 'sessions' => [], 'results' => [], 'pagination' => self::PAGE,
         'added' => [], 'modified' => [], 'removed' => [], 'has_more' => false, 'sync_session_id' => 's1',
     ];
 

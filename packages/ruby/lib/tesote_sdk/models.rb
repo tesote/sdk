@@ -445,11 +445,20 @@ module TesoteSdk
 
     # total is the same number as pagination.total_count.
     SearchResult = Struct.new(:transactions, :total, :pagination, keyword_init: true) do
+      extend FromHash
+
       def self.from_hash(hash)
-        pagination = SearchPagination.from_hash(hash['pagination'])
-        new(transactions: Transaction.from_array(hash['transactions']),
-            total: pagination.total_count,
-            pagination: pagination)
+        result = super
+        result.total ||= result.pagination.total_count if result&.pagination
+        result
+      end
+
+      def self.build_field(key, value)
+        case key
+        when 'transactions' then Transaction.from_array(value)
+        when 'pagination' then SearchPagination.from_hash(value)
+        else value
+        end
       end
     end
 
@@ -461,8 +470,8 @@ module TesoteSdk
 
       def self.from_hash(hash)
         result = super
-        page = result.pagination
-        page.has_more = result.transactions.size >= page.per_page
+        page = result&.pagination
+        page.has_more ||= result.transactions.size >= page.per_page if page&.per_page
         result
       end
 
@@ -475,9 +484,17 @@ module TesoteSdk
       end
     end
 
+    # bulk_results is what the API sends as results; .from_hash takes either name.
     BulkResult = Struct.new(:bulk_results, keyword_init: true) do
+      extend FromHash
+
       def self.from_hash(hash)
-        new(bulk_results: BulkAccountResult.from_array(hash['results']))
+        results = hash.is_a?(Hash) ? hash['results'] || hash[:results] : nil
+        super(results ? { bulk_results: results } : hash)
+      end
+
+      def self.build_field(_key, value)
+        BulkAccountResult.from_array(value)
       end
     end
 

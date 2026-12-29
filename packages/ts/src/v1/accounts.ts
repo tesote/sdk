@@ -31,7 +31,7 @@ export class V1AccountsClient {
     while (true) {
       const res = await this.list({ ...params, page, per_page: perPage });
       for (const account of res.accounts) yield account;
-      if (page >= res.pagination.total_pages) return;
+      if (res.accounts.length === 0 || page >= res.pagination.total_pages) return;
       page += 1;
     }
   }

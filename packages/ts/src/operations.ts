@@ -100,6 +100,9 @@ export const OPERATIONS = {
   'GET /v2/transactions/{transactionId}': [],
 } as const satisfies Record<string, readonly string[]>;
 
+/** What the API takes no less than one of. */
+const SIZES = new Set(['per_page', 'limit']);
+
 export type Operation = keyof typeof OPERATIONS;
 
 export interface CallOptions {
@@ -146,9 +149,12 @@ function definedParams(
   const entries = Object.entries(params).filter(
     ([name, value]) => value !== undefined && (value !== null || known.includes(name)),
   );
-  for (const [name] of entries) {
+  for (const [name, value] of entries) {
     if (!known.includes(name)) {
       throw invalidArgument(`${operation} has no parameter ${name}; the API would ignore it`);
+    }
+    if (SIZES.has(name) && value !== null && !(Number(value) >= 1)) {
+      throw invalidArgument(`${name} must be 1 or more`);
     }
   }
   return Object.fromEntries(entries);

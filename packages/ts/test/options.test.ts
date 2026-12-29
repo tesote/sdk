@@ -99,7 +99,7 @@ const CALLS: Record<string, (v1: V1Client, v2: V2Client) => Promise<unknown>> = 
 const ANY_ANSWER = {
   accounts: [],
   transactions: [],
-  pagination: {},
+  pagination: { has_more: false, total_count: 0, total_pages: 0 },
   sessions: [],
   results: [],
   sync_session_id: 's1',

@@ -96,8 +96,9 @@ module TesoteSdk
                    randomizer: nil)
       raise ConfigError, 'api_key is required' if api_key.nil? || api_key.to_s.empty?
       raise ConfigError, 'version_segment is required' if version_segment.nil? || version_segment.to_s.empty?
+      raise ConfigError, 'max_attempts must be 1 or more' if max_attempts.to_i < 1
 
-      @api_key = api_key.to_s
+      @api_key = api_key.to_s.dup.freeze
       @version_segment = version_segment.to_s
       @base_url = base_url.to_s.sub(%r{/+\z}, '')
       @user_agent = user_agent || default_user_agent
@@ -123,10 +124,11 @@ module TesoteSdk
     #                           false for a mutation.
     #   :cache                → false to bypass; { ttl: int } to enable TTL cache
     #   :extra_headers        → hash of headers; one replaces the SDK's of the same name
-    #   :required_keys        → keys a JSON answer must have, and not as nil. An answer without
-    #                           one raises a TransportError and is not cached.
-    #                           'results.account_id' is the key account_id of results, or of
-    #                           every entry when results is a list.
+    #   :required_keys        → keys the answer must have, and not as nil. An answer without
+    #                           one raises a TransportError and is not cached. 'results[]' is
+    #                           a list of objects, 'account{}' an object, 'per_page#' a number
+    #                           of 1 or more, and 'results[].account_id' the key account_id of
+    #                           every entry of results.
     def request(method, path, query: nil, body: nil, opts: {})
       method_upper = method.to_s.upcase
       uri = build_uri(path, query)
@@ -286,10 +288,10 @@ module TesoteSdk
       envelope = ApiError.envelope(body_str)
       return if NEVER_RETRIED_CODES.include?(envelope['error_code'])
 
-      retry_after = ApiError.parse_retry_after(response, envelope['retry_after'])
-      return backoff_delay(attempt) if retry_after.nil?
+      wait = ApiError.retry_wait(response, envelope['retry_after'])
+      return backoff_delay(attempt) if wait.nil?
 
-      retry_after if retry_after <= MAX_RETRY_AFTER
+      wait if wait <= MAX_RETRY_AFTER
     end
 
     def send_once(method, uri, body, opts, idempotency_key)
@@ -392,7 +394,7 @@ module TesoteSdk
       return parsed if missing.nil?
 
       summary = failed[:request_summary]
-      raise TransportError.new("#{summary[:method]} #{summary[:path]} answered without \"#{missing}\"",
+      raise TransportError.new("#{summary[:method]} #{summary[:path]} answered without a valid \"#{missing}\"",
                                error_code: 'INVALID_RESPONSE', **failed)
     rescue JSON::ParserError => e
       raise TransportError.new("the API answered #{failed[:http_status]} with a body that is not valid JSON",

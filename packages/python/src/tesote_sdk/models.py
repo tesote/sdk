@@ -915,12 +915,15 @@ class BulkAccountResult:
             for t in _as_list(data.get("transactions"))
             if isinstance(t, dict)
         ]
-        info = CursorInfo.from_dict(_as_dict(data.get("pagination")))
-        full = info.per_page is not None and len(txns) >= info.per_page
+        page = data.get("pagination")
+        info = CursorInfo.from_dict(page) if isinstance(page, dict) else None
+        if info is not None and not info.has_more:
+            full = info.per_page is not None and len(txns) >= info.per_page
+            info = replace(info, has_more=full)
         return cls(
             account_id=_as_str(data.get("account_id")),
             transactions=txns,
-            pagination=replace(info, has_more=full),
+            pagination=info,
             total=_as_int(data.get("total")),
         )
 
@@ -933,7 +936,7 @@ class BulkResult:
     def from_dict(cls, data: Mapping[str, Any]) -> BulkResult:
         items = [
             BulkAccountResult.from_dict(b)
-            for b in _as_list(data.get("results"))
+            for b in _as_list(data.get("results") or data.get("bulk_results"))
             if isinstance(b, dict)
         ]
         return cls(bulk_results=items)
@@ -973,7 +976,10 @@ class SearchResult:
             for t in _as_list(data.get("transactions"))
             if isinstance(t, dict)
         ]
-        pagination = SearchPageInfo.from_dict(_as_dict(data.get("pagination")))
+        page = data.get("pagination")
+        if not isinstance(page, dict):
+            return cls(transactions=txns, total=_as_int(data.get("total")))
+        pagination = SearchPageInfo.from_dict(page)
         return cls(transactions=txns, total=pagination.total_count, pagination=pagination)
 
 
@@ -994,18 +1000,25 @@ class SyncSessionList:
 
     @classmethod
     def from_dict(
-        cls, data: Mapping[str, Any], *, limit: int = 50, offset: int = 0
+        cls,
+        data: Mapping[str, Any],
+        *,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
     ) -> SyncSessionList:
         sessions = [
             SyncSession.from_dict(s)
-            for s in _as_list(data.get("sessions"))
+            for s in _as_list(data.get("sessions") or data.get("sync_sessions"))
             if isinstance(s, dict)
         ]
+        has_more = _as_bool(data.get("has_more"))
+        if has_more is None:
+            has_more = limit is not None and len(sessions) >= limit
         return cls(
             sync_sessions=sessions,
-            limit=limit,
-            offset=offset,
-            has_more=len(sessions) >= limit,
+            limit=_as_int(data.get("limit")) if limit is None else limit,
+            offset=_as_int(data.get("offset")) if offset is None else offset,
+            has_more=has_more,
             total=_as_int(data.get("total")),
         )
 

@@ -55,4 +55,12 @@ public sealed record SyncSessionListResponse(
     /// <summary>Number of sessions on this page.</summary>
     [JsonPropertyName("total")]
     public int Total { get; init; }
+
+    // The name of earlier versions: still read, never written.
+    [JsonInclude, JsonPropertyName("sync_sessions"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    private IReadOnlyList<SyncSession>? EarlierName
+    {
+        get => null;
+        init => SyncSessions = value!;
+    }
 }

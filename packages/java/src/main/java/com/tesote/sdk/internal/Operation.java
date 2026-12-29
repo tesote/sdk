@@ -22,6 +22,9 @@ import static java.util.Map.entry;
  * the API description in spec/, and nothing else is sent.
  */
 public final class Operation {
+    /** What the API takes no less than one of. */
+    private static final List<String> SIZES = List.of("per_page", "limit");
+
     public static final Map<String, List<String>> PARAMETERS = Map.ofEntries(
             entry("GET /status", List.of()),
             entry("GET /whoami", List.of()),
@@ -107,6 +110,11 @@ public final class Operation {
         if (!unknown.isEmpty()) {
             throw new ConfigException(name + " has no parameter " + String.join(", ", unknown)
                     + "; the API would ignore it");
+        }
+        for (String size : SIZES) {
+            if (params.asMap().get(size) instanceof Integer value && value < 1) {
+                throw new ConfigException(size + " must be 1 or more");
+            }
         }
         if ("GET".equals(opts.method)) {
             params.asMap().forEach((key, value) -> opts.query(key, value.toString()));

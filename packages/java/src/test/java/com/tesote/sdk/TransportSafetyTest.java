@@ -2,22 +2,30 @@ package com.tesote.sdk;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tesote.sdk.errors.ApiException;
+import com.tesote.sdk.errors.ConfigException;
+import com.tesote.sdk.errors.ServiceUnavailableException;
 import com.tesote.sdk.errors.TesoteException;
 import com.tesote.sdk.errors.TimeoutException;
 import com.tesote.sdk.errors.TransportException;
 import com.tesote.sdk.internal.InMemoryCacheBackend;
+import com.tesote.sdk.v1.V1Client;
+import com.tesote.sdk.v2.SyncSessionsClient;
+import com.tesote.sdk.v2.TransactionsClient;
+import com.tesote.sdk.v2.V2Client;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.SocketPolicy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,6 +80,54 @@ class TransportSafetyTest {
         assertThrows(TransportException.class,
                 () -> builder().build().request(post("/v2/accounts/a1/sync")));
         assertEquals(1, server.getRequestCount());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"HEAD, 2", "head, 2", "post, 1", "PROPPATCH, 1", "OPTIONS, 1"})
+    void onlyAReadIsSentAgainUnasked(String method, int times) {
+        server.enqueue(new MockResponse().setResponseCode(503));
+        server.enqueue(new MockResponse());
+        Transport.Options opts = Transport.Options.get("/v2/accounts");
+        opts.method = method;
+        if (times == 1) assertThrows(ServiceUnavailableException.class, () -> builder().build().request(opts));
+        else builder().build().request(opts);
+        assertEquals(times, server.getRequestCount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    void noAttemptAtAllIsRefused(int attempts) {
+        assertThrows(ConfigException.class,
+                () -> new Transport.RetryPolicy(attempts, Duration.ofMillis(1), Duration.ofMillis(2), true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    void aPageSizeBelowOneIsRefusedBeforeAnythingIsSent(int size) {
+        String url = server.url("/api").toString();
+        V2Client v2 = V2Client.builder().apiKey("sk").baseUrl(url).build();
+        V1Client v1 = V1Client.builder().apiKey("sk").baseUrl(url).build();
+        TransactionsClient t = v2.transactions();
+        TransactionsClient.ListParams filters = new TransactionsClient.ListParams().perPage(size);
+        for (Executable call : List.<Executable>of(
+                () -> v2.syncSessions().list("a1", new SyncSessionsClient.ListParams().limit(size)),
+                () -> t.listForAccount("a1", filters),
+                () -> t.search(new TransactionsClient.SearchParams().q("x").filters(filters)),
+                () -> t.search(new TransactionsClient.SearchParams().q("x").limit(size)),
+                () -> t.bulk(new TransactionsClient.BulkRequest().accountIds(List.of("a1")).perPage(size)),
+                () -> v1.accounts().list(new com.tesote.sdk.v1.AccountsClient.ListParams().perPage(size)))) {
+            assertThrows(ConfigException.class, call);
+        }
+        assertEquals(0, server.getRequestCount());
+    }
+
+    @Test
+    void aSearchCannotHaveOneNameWithTwoValues() {
+        V2Client v2 = V2Client.builder().apiKey("sk").baseUrl(server.url("/api").toString()).build();
+        TransactionsClient.SearchParams both = new TransactionsClient.SearchParams().q("a")
+                .filters(new TransactionsClient.ListParams().q("b"));
+        assertThrows(ConfigException.class, () -> v2.transactions().search(both));
+        assertEquals(0, server.getRequestCount());
     }
 
     @Test

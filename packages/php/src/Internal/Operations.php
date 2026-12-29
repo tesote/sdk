@@ -57,6 +57,9 @@ final class Operations
         'GET /v2/transactions/{transaction_id}' => [],
     ];
 
+    /** What the API takes no less than one of. */
+    private const SIZES = ['per_page', 'limit'];
+
     /** Rows per page when neither limit nor per_page is given. */
     private const DEFAULT_PER_PAGE = 50;
 
@@ -132,8 +135,8 @@ final class Operations
     public static function nameAccount(array $params): array
     {
         if (isset($params['account_id'])) {
-            if (isset($params['tesote_account_id'])) {
-                throw new ConfigException('give account_id or tesote_account_id, not both');
+            if (($params['tesote_account_id'] ?? $params['account_id']) !== $params['account_id']) {
+                throw new ConfigException('account_id and tesote_account_id name two accounts');
             }
             $params['tesote_account_id'] = $params['account_id'];
         }
@@ -158,6 +161,11 @@ final class Operations
                 $operation,
                 implode(', ', $unknown),
             ));
+        }
+        foreach (self::SIZES as $name) {
+            if (isset($given[$name]) && $given[$name] < 1) {
+                throw new ConfigException("$name must be 1 or more");
+            }
         }
         foreach ($ids as $id) {
             if (trim($id) === '') {

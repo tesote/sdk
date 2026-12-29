@@ -27,11 +27,17 @@ module TesoteSdk
         )
       end
 
-      # Walks pages via offset pagination; yields OffsetPage per call.
-      def each_page(account_id, query = {}, opts: {}, page_size: 50, &block)
+      # Walks pages via offset pagination; yields OffsetPage per call. page_size is another name
+      # for the limit of the query; without either it is 50.
+      def each_page(account_id, query = {}, opts: {}, page_size: nil, &block)
         return enum_for(:each_page, account_id, query, opts: opts, page_size: page_size) unless block
 
-        enum = Pagination::OffsetEnumerator.new(start_query: query, limit: page_size) do |q|
+        limit = query.transform_keys(&:to_sym)[:limit]
+        if limit && page_size && limit != page_size
+          raise Operations.invalid_argument('page_size and limit are given, with different values')
+        end
+
+        enum = Pagination::OffsetEnumerator.new(start_query: query, limit: page_size || limit || DEFAULT_LIMIT) do |q|
           list(account_id, q, opts: opts)
         end
         enum.each(&block)

@@ -10,9 +10,11 @@ The API contract that every SDK is checked against. Public: no ticket numbers, n
 
 `bin/check_parity.py` reads all of them. For each SDK it takes the operations table, the keys an answer must have, the models and the error dispatcher from the source and fails on:
 
-- an operation, parameter name or response field that the description does not have; parameters of the query and of the body are compared apart, response fields for every route by itself
+- an operation, parameter name or response field that the description does not have; parameters of the query and of the body are compared apart, response fields for every route by itself, the entries of its lists included
 - one that the description or `undocumented` has and the SDK leaves out
-- a key that an answer must have and the description does not
+- a key that an answer must have and the description does not, or that is a list, an object or a number in one and not in the other
+- a field beside the list or object that an answer is for, when the table of keys leaves it out
+- an object in an answer that `parity.yaml` compares with no model
 - an API path written outside the operations table, or a request that goes around it
 - an error code that the dispatcher gives no class, or another one
 - an exception in `parity.yaml` that is no longer needed

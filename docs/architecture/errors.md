@@ -73,7 +73,9 @@ TesoteError                       (base; catch-all only as last resort)
 
 Class names mirror so docs and stack traces stay searchable.
 
-Go has no subclasses. `*QueryTimeoutError` and `*AccountNotSyncableError` are types of their own: `errors.Is` finds them under their own sentinel and under that of the parent above (`ErrServiceUnavailable`, `ErrUnprocessableContent`), `errors.As` only under their own type or `*APIError`. In Go a 2xx that cannot be read is an `*APIError` with the code `DECODE_ERROR`.
+An error class that a new code gets is a subclass of the one the code raised before, so a handler that is already there goes on catching it. In Python `ForbiddenAccountScopeError` and `ForbiddenActionScopeError` are `WorkspaceSuspendedError`s for that reason; the other SDKs raised the general `ApiError` for them.
+
+Go has no subclasses. `*QueryTimeoutError` and `*AccountNotSyncableError` are types of their own that wrap the parent above: `errors.Is` finds them under both sentinels (`ErrServiceUnavailable`, `ErrUnprocessableContent`), `errors.As` under both types and `*APIError`. In Go a 2xx that cannot be read is an `*APIError` with the code `DECODE_ERROR`.
 
 `spec/error_codes.txt` has every code the API sends; `bin/check_parity.py` fails when the dispatcher of an SDK has no entry for one, or gives it another class.
 

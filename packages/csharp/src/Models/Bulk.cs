@@ -16,7 +16,16 @@ public sealed record BulkResult(
 
 /// <summary>Response envelope for POST /v2/transactions/bulk.</summary>
 public sealed record BulkResponse(
-    [property: JsonPropertyName("results")] IReadOnlyList<BulkResult> BulkResults);
+    [property: JsonPropertyName("results")] IReadOnlyList<BulkResult> BulkResults)
+{
+    // The name of earlier versions: still read, never written.
+    [JsonInclude, JsonPropertyName("bulk_results"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    private IReadOnlyList<BulkResult>? EarlierName
+    {
+        get => null;
+        init => BulkResults = value!;
+    }
+}
 
 /// <summary>Response envelope for GET /v2/transactions/search.</summary>
 public sealed record SearchResult(

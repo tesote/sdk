@@ -14,18 +14,21 @@ All notable changes to this SDK are documented here. Format: [Keep a Changelog](
 - `BulkResults` of a bulk fetch and `SyncSessions` of `SyncSessions.List` have the rows
   the API sends, with limit, offset and "has more".
 - Reading one account or one transaction returns the record.
+- The models still read `bulk_results` and `sync_sessions`, the names that 0.2.0 has for
+  `results` and `sessions`.
 - `Transactions.SyncLegacy` takes the account in `SyncOptions.AccountID`, which it
   needs.
 - A request is sent again after 502, 503, 504, a timeout or a lost connection only when
-  a second run changes nothing: reads, bulk, and `Transactions.Sync` with a cursor of an
-  earlier page. A sync without a cursor, an account sync and any other mutation are sent
-  once. A 429 is repeated for every request.
+  a second run changes nothing: `GET` and `HEAD`, bulk, and `Transactions.Sync` with a
+  cursor of an earlier page. A sync without a cursor, an account sync and any other
+  request are sent once. A 429 is repeated for every request.
 - `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
-- A `Retry-After` of up to 60 seconds is waited for in full. After a longer one the error
-  comes at once, with `RetryAfter`.
-- A 2xx answer that is not JSON, or that lacks a part of what the call returns, is
-  an `*APIError` with the code `DECODE_ERROR`, not an empty result, and is not
-  cached. In a bulk fetch that holds for every account.
+- A `Retry-After` of up to 60 seconds is waited for in full, to the part of a second.
+  After a longer one the error comes at once, with `RetryAfter`.
+- A 2xx answer that is not JSON, whatever media type it names, or that lacks a part of
+  what the call returns or has something else in its place, is an `*APIError` with the
+  code `DECODE_ERROR`, not an empty result, and is not cached. In a bulk fetch that
+  holds for every account.
 - A call without a deadline in its context gets 30 seconds per attempt, unless
   `Options.HTTPClient` is your own.
 - A cache hit fills `Out`.
@@ -43,6 +46,9 @@ All notable changes to this SDK are documented here. Format: [Keep a Changelog](
 - An argument the API would ignore returns `*ConfigError` before anything is sent: scope
   and cursors in a search; scope, pages and cursors in an export;
   `IncludeRunningBalance: true` in a sync, which a setting of the workspace decides.
+- A negative `PerPage` or `Limit`, a negative `RetryPolicy.MaxAttempts` and one name
+  given twice with different values return `*ConfigError` before anything is sent. A
+  zero means the default, as before.
 - `Idempotency-Key` is still sent, for tracing. The API does not read it.
 
 ### Added
@@ -52,9 +58,10 @@ All notable changes to this SDK are documented here. Format: [Keep a Changelog](
   search and the page numbers of a bulk result.
 - `TransactionsFilter.ExternalServiceID`; `ExportOptions.BOM`; `BulkOptions.StartDate`
   and `EndDate`.
-- Errors `ErrQueryTimeout` (also matches `ErrServiceUnavailable`), `ErrInvalidStatus`,
-  `ErrForbiddenAccountScope`, `ErrForbiddenActionScope`, `ErrAccountNotSyncable` (also
-  matches `ErrUnprocessableContent`), each with its typed error.
+- Errors `ErrQueryTimeout` (also `ErrServiceUnavailable` and a
+  `*ServiceUnavailableError`), `ErrInvalidStatus`, `ErrForbiddenAccountScope`,
+  `ErrForbiddenActionScope`, `ErrAccountNotSyncable` (also `ErrUnprocessableContent` and
+  an `*UnprocessableContentError`), each with its typed error.
 - `RequestOptions.RetrySafe` and `RequiredKeys`, for requests you send with `Client.Do`
   yourself.
 

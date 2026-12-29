@@ -3,8 +3,9 @@ require 'support_api'
 # Every option of every method reaches the wire under its name, and nothing else does.
 RSpec.describe 'options' do
   parameters = TesoteSdk::Operations::PARAMETERS
-  # Each parameter with its own name as the value.
-  all = ->(operation) { parameters.fetch(operation).to_h { |name| [name.to_sym, name] } }
+  # Each parameter with its own name as the value, and a number for the size of a page.
+  value = ->(name) { %w[per_page limit].include?(name) ? 7 : name }
+  all = ->(operation) { parameters.fetch(operation).to_h { |name| [name.to_sym, value.call(name)] } }
 
   calls = {
     'GET /v1/accounts' => ->(v1, _, given) { v1.accounts.list(given) },
@@ -28,14 +29,14 @@ RSpec.describe 'options' do
 
   before do
     lists = %w[accounts transactions sessions results added modified removed].to_h { |key| [key, []] }
-    answer_with(lists.merge(pagination: {}, has_more: false))
+    answer_with(lists.merge(pagination: { has_more: false, total_pages: 0, total_count: 0 }, has_more: false))
   end
 
   parameters.reject { |_, names| names.empty? }.each do |operation, names|
     it "are sent under their names: #{operation}" do
       calls.fetch(operation).call(client(TesoteSdk::V1::Client), client, all.call(operation))
       wire = operation.start_with?('GET') ? sent.first.query : sent.first.json
-      expect(wire).to eq(names.to_h { |name| [name, name] })
+      expect(wire.transform_values(&:to_s)).to eq(names.to_h { |name| [name, value.call(name).to_s] })
     end
   end
 

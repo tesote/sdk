@@ -86,12 +86,13 @@ export interface RequestOptions {
    * (GET, HEAD), false for the rest.
    */
   retrySafe?: boolean;
-  /** `text` returns the body as it came. `auto` (default) parses a JSON one. */
+  /** `text` returns the body as it came, from the cache too. `auto` (default) parses a JSON one. */
   responseType?: 'auto' | 'text';
   /**
-   * Keys a JSON answer must have, and not as null; an answer without one raises a TransportError
-   * and is not cached. `results.account_id` is the key `account_id` of `results`, or of every
-   * entry when `results` is a list.
+   * Keys the answer must have, and not as null. With them the body has to be JSON, whatever media
+   * type the answer names. An answer without one raises a TransportError and is not cached.
+   * `results[]` is a list of objects, `account{}` an object, `per_page#` a number of 1 or more, and
+   * `results[].account_id` the key `account_id` of every entry of `results`. Not used with `text`.
    */
   requiredKeys?: readonly string[];
   cache?: CacheOptions | false;

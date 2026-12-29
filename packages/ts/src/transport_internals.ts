@@ -19,7 +19,8 @@ export const DEFAULT_BASE_URL = 'https://equipo.tesote.com/api';
 
 const DEFAULT_RETRY_STATUSES = new Set([429, 502, 503, 504]);
 
-export const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/** The methods that change nothing on the server; any other is taken to change something. */
+export const READS = new Set(['GET', 'HEAD']);
 
 export const DEFAULT_RETRY_POLICY: RetryPolicy = {
   maxAttempts: 3,
@@ -148,14 +149,21 @@ export function missingKey(answer: unknown, keys: readonly string[]): string | u
   return keys.find((key) => !hasKey(answer, key.split('.')));
 }
 
-function hasKey(value: unknown, path: readonly string[]): boolean {
-  const [name, ...rest] = path;
-  if (name === undefined) return value !== undefined && value !== null;
-  if (typeof value !== 'object' || value === null) return false;
-  const inside = (value as Record<string, unknown>)[name];
-  return rest.length > 0 && Array.isArray(inside)
-    ? inside.every((entry) => hasKey(entry, rest))
-    : hasKey(inside, rest);
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasKey(answer: unknown, path: readonly string[]): boolean {
+  const [key = '', ...rest] = path;
+  if (!isObject(answer)) return false;
+  const value = answer[key.replace(/\W+$/, '')];
+  if (key.endsWith('[]')) {
+    const whole = (entry: unknown) => (rest.length > 0 ? hasKey(entry, rest) : isObject(entry));
+    return Array.isArray(value) && value.every(whole);
+  }
+  if (key.endsWith('{}')) return isObject(value);
+  if (key.endsWith('#')) return typeof value === 'number' && value >= 1;
+  return rest.length > 0 ? hasKey(value, rest) : value !== undefined && value !== null;
 }
 
 export function bodyShape(body: unknown): string | undefined {

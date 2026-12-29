@@ -17,6 +17,9 @@ namespace Tesote.Sdk.Internal;
 /// </summary>
 internal sealed class Operation
 {
+    /// <summary>What the API takes no less than one of.</summary>
+    private static readonly string[] Sizes = ["per_page", "limit"];
+
     internal static readonly Dictionary<string, string[]> Parameters = new()
     {
         ["GET /status"] = [],
@@ -118,6 +121,13 @@ internal sealed class Operation
         if (unknown.Count > 0)
         {
             throw new ConfigException($"{_name} has no parameter {string.Join(", ", unknown)}; the API would ignore it");
+        }
+        foreach (var size in Sizes)
+        {
+            if (Params.Values.GetValueOrDefault(size) is < 1)
+            {
+                throw new ConfigException($"{size} must be 1 or more");
+            }
         }
         if (_options.Method == "GET")
         {

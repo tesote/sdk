@@ -42,15 +42,18 @@ export interface SyncStartResponse {
   status: SyncSessionStatus;
   started_at: string;
   /** The separate sync of the balance; null when it comes with the movements. */
-  balance_sync: BalanceSync | null;
+  balance_sync?: BalanceSync | null;
 }
 
 export interface SyncSessionListResponse {
-  sessions: SyncSession[];
-  /** The same list as `sessions`. */
   sync_sessions: SyncSession[];
+  /**
+   * The same list, under the name the API gives it. It and `total` are always there in an answer;
+   * they are optional so that an object made for 0.2.0 still fits.
+   */
+  sessions?: SyncSession[];
   /** Sessions on this page. */
-  total: number;
+  total?: number;
   limit: number;
   offset: number;
   /** True when the page is full, so the next one can be empty. */

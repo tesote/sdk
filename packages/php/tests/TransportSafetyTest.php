@@ -8,10 +8,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tesote\Sdk\Cache\CacheBackend;
 use Tesote\Sdk\Cache\InMemoryCache;
 use Tesote\Sdk\Errors\ApiException;
+use Tesote\Sdk\Errors\ConfigException;
 use Tesote\Sdk\Errors\ServiceUnavailableException;
 use Tesote\Sdk\Errors\TransportException;
 use Tesote\Sdk\Http\CurlResult;
 use Tesote\Sdk\Tests\Support\TestCaseBase;
+use Tesote\Sdk\V1\Client as V1Client;
+use Tesote\Sdk\V2\Client;
 
 /** What the transport sends again, what it caches, and which answers it refuses. */
 final class TransportSafetyTest extends TestCaseBase
@@ -48,6 +51,101 @@ final class TransportSafetyTest extends TestCaseBase
         $this->enqueueOk([]);
         $this->makeTransport()->request('POST', '/v2/transactions/bulk', null, [], ['retrySafe' => true]);
         self::assertCount(2, $this->curl->calls);
+    }
+
+    /**
+     * @return iterable<string, array{string, int}>
+     */
+    public static function methods(): iterable
+    {
+        yield 'HEAD' => ['HEAD', 2];
+        yield 'PROPPATCH' => ['PROPPATCH', 1];
+        yield 'OPTIONS' => ['OPTIONS', 1];
+    }
+
+    #[DataProvider('methods')]
+    public function testOnlyAReadIsSentAgainUnasked(string $method, int $times): void
+    {
+        $this->enqueueError(503, []);
+        $this->enqueueRaw('');
+        try {
+            $this->makeTransport()->request($method, '/v2/accounts');
+        } catch (ServiceUnavailableException) {
+            self::assertSame(1, $times);
+        }
+        self::assertCount($times, $this->curl->calls);
+    }
+
+    public function testAnythingButAReadIsNotCached(): void
+    {
+        $transport = $this->makeTransport(['cache' => new InMemoryCache()]);
+        foreach ([1, 2] as $n) {
+            $this->enqueueOk(['n' => $n]);
+            $answer = $transport->request('PROPPATCH', '/v2/accounts', null, ['n' => $n], ['cacheTtl' => 60]);
+            self::assertSame(['n' => $n], $answer);
+        }
+    }
+
+    public function testNoAttemptAtAllIsRefused(): void
+    {
+        foreach ([0, -1] as $attempts) {
+            try {
+                $this->makeTransport(['maxAttempts' => $attempts]);
+                self::fail("expected an exception for $attempts");
+            } catch (ConfigException $e) {
+                self::assertStringContainsString('maxAttempts', $e->getMessage());
+            }
+        }
+    }
+
+    public function testAPageSizeBelowOneIsRefusedBeforeAnythingIsSent(): void
+    {
+        $transport = $this->makeTransport();
+        $client = new Client(['transport' => $transport]);
+        foreach ([0, -1] as $size) {
+            foreach (
+                [
+                    static fn (): mixed => $client->syncSessions->listForAccount('a1', ['limit' => $size]),
+                    static fn (): mixed => $client->accounts->listTransactions('a1', ['per_page' => $size]),
+                    static fn (): mixed => $client->transactions->search(['q' => 'x', 'per_page' => $size]),
+                    static fn (): mixed => $client->transactions->bulk(['account_ids' => ['a1'], 'limit' => $size]),
+                    static fn (): mixed => (new V1Client(['transport' => $transport]))->accounts->list(
+                        ['per_page' => $size],
+                    ),
+                ] as $call
+            ) {
+                try {
+                    $call();
+                    self::fail("expected an exception for $size");
+                } catch (ConfigException $e) {
+                    self::assertStringContainsString('1', $e->getMessage());
+                }
+            }
+        }
+        self::assertSame([], $this->curl->calls);
+    }
+
+    public function testASyncTakesNothingInOptions(): void
+    {
+        $client = new Client(['transport' => $this->makeTransport()]);
+        foreach ([['cursor' => 'now'], ['include_running_balance' => true]] as $options) {
+            foreach (
+                [
+                    static fn (): mixed => $client->accounts->syncTransactions(
+                        'a1',
+                        ['cursor' => 'c0', 'options' => $options],
+                    ),
+                    static fn (): mixed => $client->transactions->sync(['account_id' => 'a1', 'options' => $options]),
+                ] as $call
+            ) {
+                try {
+                    $call();
+                    self::fail('expected an exception');
+                } catch (ConfigException $e) {
+                    self::assertStringContainsString((string) array_key_first($options), $e->getMessage());
+                }
+            }
+        }
     }
 
     public function testPostIsSentAgainAfter429(): void

@@ -1,6 +1,7 @@
 import { followCursor } from '../cursor.js';
+import type { PageBasedPagination } from '../models/account.js';
 import type { BulkResponse, BulkResult } from '../models/bulk.js';
-import type { SearchResult } from '../models/search.js';
+import type { SearchPagination, SearchResult } from '../models/search.js';
 import type { SyncResult } from '../models/sync_transaction.js';
 import type { Transaction, TransactionListResponse } from '../models/transaction.js';
 import { type CallOptions, call, invalidArgument, toPage } from '../operations.js';
@@ -174,37 +175,40 @@ export class V2TransactionsClient {
     const res = await call<SyncResult>(
       this.transport,
       'POST /v2/accounts/{accountId}/transactions/sync',
-      { ids: [accountId], ...syncCall(body), ...opts },
+      { ids: [accountId], ...syncCall(body, opts) },
     );
     return res.data;
   }
 
   /**
    * POST /v2/transactions/sync, the older route: {@link sync} with the account in the body.
-   * `account_id` is required.
+   * The account is required, as `account_id` or as `tesote_account_id`.
    */
   async syncLegacy(
-    body: SyncRequestOptions & { account_id?: string } = {},
+    body: SyncRequestOptions & { account_id?: string; tesote_account_id?: string } = {},
     opts: { idempotencyKey?: string } = {},
   ): Promise<SyncResult> {
-    const { account_id, ...rest } = body;
-    if (account_id === undefined || account_id === '') {
-      throw invalidArgument('account_id is required');
-    }
-    const res = await call<SyncResult>(this.transport, 'POST /v2/transactions/sync', {
-      ...syncCall(rest, { tesote_account_id: account_id }),
-      ...opts,
-    });
+    const params = oneAccount(body);
+    if (!params.tesote_account_id) throw invalidArgument('account_id is required');
+    const res = await call<SyncResult>(
+      this.transport,
+      'POST /v2/transactions/sync',
+      syncCall(params, opts),
+    );
     return res.data;
   }
 
   /** POST /v2/transactions/bulk — one page of transactions for each of up to 100 accounts. */
   async bulk(body: BulkRequest, opts: { idempotencyKey?: string } = {}): Promise<BulkResponse> {
-    const res = await call<{ results: BulkResult[] }>(
+    const res = await call<{ results: (BulkResult & { pagination: PageBasedPagination })[] }>(
       this.transport,
       'POST /v2/transactions/bulk',
       // why: it only reads, POST carries the list of accounts.
-      { params: toPage(body, BULK_MAX_PER_PAGE), retrySafe: true, ...opts },
+      {
+        params: toPage(body, BULK_MAX_PER_PAGE),
+        retrySafe: true,
+        idempotencyKey: opts.idempotencyKey,
+      },
     );
     const results = res.data.results.map((result) => ({
       ...result,
@@ -220,34 +224,42 @@ export class V2TransactionsClient {
 
   /** GET /v2/transactions/search — across every account the API key can read. */
   async search(params: SearchParams): Promise<SearchResult> {
-    const { account_id, ...rest } = params;
-    if (account_id !== undefined && rest.tesote_account_id !== undefined) {
-      throw invalidArgument('give tesote_account_id or account_id, not both');
-    }
-    const res = await call<Omit<SearchResult, 'total'>>(
+    const res = await call<{ transactions: Transaction[]; pagination: SearchPagination }>(
       this.transport,
       'GET /v2/transactions/search',
-      {
-        params: {
-          ...toPage(rest, SEARCH_MAX_PER_PAGE),
-          tesote_account_id: rest.tesote_account_id ?? account_id,
-        },
-      },
+      { params: toPage(oneAccount(params), SEARCH_MAX_PER_PAGE) },
     );
     return { ...res.data, total: res.data.pagination.total_count };
   }
 }
 
-function syncCall(body: SyncRequestOptions, account: object = {}): CallOptions {
-  const { options, ...rest } = body;
-  if (options?.include_running_balance !== undefined) {
+/** The account under the name the API reads, whichever of the two it was given by. */
+function oneAccount<P extends { account_id?: string; tesote_account_id?: string }>(
+  params: P,
+): Omit<P, 'account_id'> {
+  const { account_id, ...rest } = params;
+  const account = rest.tesote_account_id ?? account_id;
+  if ((account_id ?? account) !== account) {
+    throw invalidArgument('tesote_account_id and account_id name two accounts');
+  }
+  return account === undefined ? rest : { ...rest, tesote_account_id: account };
+}
+
+/** Whether a sync may go out twice depends on its cursor alone, never on the caller's options. */
+function syncCall(body: SyncRequestOptions, opts: { idempotencyKey?: string }): CallOptions {
+  const { options, ...params } = body;
+  for (const [name, value] of Object.entries(options ?? {})) {
+    if (value === undefined) continue;
     throw invalidArgument(
-      'include_running_balance is not a parameter: a setting of the workspace decides',
+      name === 'include_running_balance'
+        ? `${name} is not a parameter: a setting of the workspace decides`
+        : `options has no ${name}; give it beside options`,
     );
   }
-  const cursor = rest.cursor?.trim() ?? '';
+  const cursor = params.cursor?.trim() ?? '';
   return {
-    params: { ...account, ...rest },
+    params,
     retrySafe: cursor !== '' && cursor !== 'now',
+    idempotencyKey: opts.idempotencyKey,
   };
 }

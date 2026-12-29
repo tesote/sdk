@@ -26,10 +26,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -54,8 +54,8 @@ public final class Transport {
     public static final String DEFAULT_BASE_URL = "https://equipo.tesote.com/api";
     public static final String SDK_VERSION = "0.2.0";
 
-    private static final List<String> MUTATING_METHODS =
-            List.of("POST", "PUT", "PATCH", "DELETE");
+    /** The methods that change nothing on the server; any other is taken to change something. */
+    private static final List<String> READS = List.of("GET", "HEAD");
 
     private static final List<String> FINAL_CODES =
             List.of("QUERY_TIMEOUT", "SYNC_RATE_LIMIT_EXCEEDED");
@@ -146,14 +146,14 @@ public final class Transport {
         if (cacheable) {
             Optional<byte[]> hit = cacheBackend.get(cacheKey);
             if (hit.isPresent()) {
-                JsonNode cached = parse(hit.get(), summary, null, 0);
+                JsonNode cached = Json.parseOrMissing(hit.get());
                 // why: an entry stored by a call that required fewer keys is no answer to this one.
-                if (Answers.missingKey(cached, opts.requiredKeys) == null) return cached;
+                if (!cached.isMissingNode() && Answers.missingKey(cached, opts.requiredKeys) == null) return cached;
             }
         }
 
         Sent sent = send(httpRequest, opts, summary);
-        if (MUTATING_METHODS.contains(opts.method) && cacheBackend != null) {
+        if (isMutation(opts) && cacheBackend != null) {
             // why: any mutation invalidates GET caches under the same path prefix, whether or not
             // its answer can be read.
             cacheBackend.invalidatePrefix("GET " + opts.path);
@@ -161,7 +161,7 @@ public final class Transport {
         JsonNode parsed = parse(sent.response().body(), summary, sent.response(), sent.attempts());
         String missing = Answers.missingKey(parsed, opts.requiredKeys);
         if (missing != null) {
-            throw unreadable("answered without \"" + missing + "\"",
+            throw unreadable("answered without a valid \"" + missing + "\"",
                     sent.response().body(), summary, sent.response(), sent.attempts(), null);
         }
         if (cacheable) {
@@ -197,18 +197,21 @@ public final class Transport {
 
     /** Sends until a 2xx answer or a failure that may not be repeated. */
     private Sent send(HttpRequest httpRequest, Options opts, RequestSummary summary) {
-        boolean retrySafe = opts.retrySafe == null ? !MUTATING_METHODS.contains(opts.method) : opts.retrySafe;
+        boolean retrySafe = opts.retrySafe == null ? !isMutation(opts) : opts.retrySafe;
 
         for (int attempt = 1; ; attempt++) {
             TesoteException failure;
             boolean mayRepeat;
+            Double retryAfter = null;
             try {
                 HttpResponse<byte[]> response = exchange(httpRequest);
                 lastRateLimit.set(AnswerHeaders.rateLimit(response));
                 int status = response.statusCode();
                 if (logger != null) logger.accept(new LogEvent(summary, attempt, status, null));
                 if (status >= 200 && status < 300) return new Sent(response, attempt);
-                failure = buildApiException(summary, response, attempt);
+                JsonNode envelope = Json.parseOrMissing(response.body());
+                retryAfter = AnswerHeaders.retryAfter(response, envelope);
+                failure = buildApiException(summary, response, envelope, retryAfter, attempt);
                 mayRepeat = mayRepeat(failure, retrySafe);
             } catch (IOException e) {
                 if (logger != null) logger.accept(new LogEvent(summary, attempt, -1, e));
@@ -220,7 +223,7 @@ public final class Transport {
                         0, null, null, null, null, summary, attempt, e) {};
             }
             if (!mayRepeat || attempt >= retryPolicy.maxAttempts()) throw failure;
-            sleep(backoff(attempt, failure.retryAfter()));
+            sleep(backoff(attempt, retryAfter));
         }
     }
 
@@ -267,7 +270,7 @@ public final class Transport {
     }
 
     private HttpRequest build(Options opts) {
-        boolean mutation = MUTATING_METHODS.contains(opts.method);
+        boolean mutation = isMutation(opts);
         HttpRequest.Builder rb = HttpRequest.newBuilder()
                 .uri(buildUri(opts))
                 .header("Authorization", "Bearer " + apiKey)
@@ -289,6 +292,10 @@ public final class Transport {
                 : HttpRequest.BodyPublishers.ofByteArray(opts.body)).build();
     }
 
+    private static boolean isMutation(Options opts) {
+        return !READS.contains(opts.method.toUpperCase(Locale.ROOT));
+    }
+
     private URI buildUri(Options opts) {
         StringBuilder sb = new StringBuilder(baseUrl);
         if (!opts.path.startsWith("/")) sb.append('/');
@@ -307,9 +314,9 @@ public final class Transport {
         return URI.create(sb.toString());
     }
 
-    private Duration backoff(int attempt, Integer retryAfterSeconds) {
+    private Duration backoff(int attempt, Double retryAfterSeconds) {
         if (retryAfterSeconds != null && retryAfterSeconds > 0) {
-            return Duration.ofSeconds(retryAfterSeconds);
+            return Duration.ofMillis((long) Math.ceil(retryAfterSeconds * 1000));
         }
         long base = retryPolicy.baseDelay().toMillis();
         long cap = retryPolicy.maxDelay().toMillis();
@@ -327,17 +334,17 @@ public final class Transport {
         }
     }
 
-    private ApiException buildApiException(RequestSummary summary, HttpResponse<byte[]> response, int attempt) {
+    private ApiException buildApiException(RequestSummary summary, HttpResponse<byte[]> response,
+                                           JsonNode envelope, Double retryAfter, int attempt) {
         String bodyStr = new String(response.body(), StandardCharsets.UTF_8);
-        JsonNode envelope = Json.parseOrMissing(response.body());
-
         String message = textField(envelope, "error", "HTTP " + response.statusCode());
         String errorCode = textField(envelope, "error_code", null);
         String errorId = textField(envelope, "error_id", null);
 
         return ErrorDispatcher.dispatch(
                 message, errorCode, response.statusCode(), AnswerHeaders.first(response, "X-Request-Id"), errorId,
-                AnswerHeaders.retryAfter(response, envelope), bodyStr, summary, attempt, null);
+                retryAfter == null ? null : (int) Math.min(Math.ceil(retryAfter), Integer.MAX_VALUE),
+                bodyStr, summary, attempt, null);
     }
 
     private static String textField(JsonNode node, String field, String dflt) {
@@ -398,15 +405,16 @@ public final class Transport {
         /** Each replaces the header of the same name that the SDK sets. */
         public Map<String, String> extraHeaders;
         /**
-         * Whether the request may be sent again when its answer is lost. Null: yes for a GET,
-         * no for a mutation. The API does not read Idempotency-Key, so a key does not make
-         * a request safe.
+         * Whether the request may be sent again when its answer is lost. Null: yes for a GET
+         * or a HEAD, no for the rest. The API does not read Idempotency-Key, so a key does not
+         * make a request safe.
          */
         public Boolean retrySafe;
         /**
-         * Keys a JSON answer must have, and not as null; an answer without one throws a
-         * TransportException and is not cached. {@code results.account_id} is the key
-         * account_id of results, or of every entry when results is a list.
+         * Keys the answer must have, and not as null; an answer without one throws a
+         * TransportException and is not cached. {@code results[]} is a list of objects,
+         * <code>account{}</code> an object, {@code per_page#} a number of 1 or more, and
+         * {@code results[].account_id} the key account_id of every entry of results.
          */
         public List<String> requiredKeys = List.of();
 
@@ -446,9 +454,13 @@ public final class Transport {
         }
     }
 
-    /** Configurable retry parameters. */
+    /** Configurable retry parameters. {@code maxAttempts} counts the first one, so it is 1 or more. */
     public record RetryPolicy(int maxAttempts, Duration baseDelay,
                               Duration maxDelay, boolean retryOnNetwork) {
+        public RetryPolicy {
+            if (maxAttempts < 1) throw new ConfigException("maxAttempts must be 1 or more");
+        }
+
         public static RetryPolicy defaults() {
             return new RetryPolicy(3, Duration.ofMillis(250), Duration.ofSeconds(8), true);
         }
@@ -478,7 +490,4 @@ public final class Transport {
 
         public Transport build() { return new Transport(this); }
     }
-
-    // why: package-private accessor for test convenience without exposing fields.
-    List<String> mutatingMethodsView() { return new ArrayList<>(MUTATING_METHODS); }
 }

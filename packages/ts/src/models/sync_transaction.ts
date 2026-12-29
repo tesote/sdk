@@ -45,7 +45,7 @@ export interface SyncResult {
   next_cursor: string | null;
   has_more: boolean;
   /** The position this page was read from. */
-  cursor_used: string | null;
+  cursor_used?: string | null;
   /** How the API found that position: `explicit`, `stored`, `window_anchor` or `beginning`. */
-  cursor_resolved_from: string;
+  cursor_resolved_from?: string;
 }

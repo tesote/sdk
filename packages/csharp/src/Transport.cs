@@ -40,8 +40,8 @@ public sealed class Transport : IAsyncDisposable, IDisposable
     // its rate limit. After a longer one the exception comes at once, with RetryAfter.
     private const int MaxRetryAfter = 60;
 
-    private static readonly HashSet<string> MutatingMethods =
-        new(StringComparer.OrdinalIgnoreCase) { "POST", "PUT", "PATCH", "DELETE" };
+    // The methods that change nothing on the server; any other is taken to change something.
+    private static readonly HashSet<string> Reads = new(StringComparer.OrdinalIgnoreCase) { "GET", "HEAD" };
 
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
@@ -119,7 +119,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         var cacheKey = cache is null ? string.Empty : BuildCacheKey(options);
         // why: an entry stored by a call that required fewer keys is no answer to this one.
         if (cache?.Get(cacheKey) is { } hit
-            && Parse(hit, 0, null, summary, 0) is var cached
+            && Json.Parse(hit) is { } cached
             && Answers.MissingKey(cached, options.RequiredKeys) is null)
         {
             return cached;
@@ -128,7 +128,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         var (response, body, attempts) = await SendAsync(options, summary, cancellationToken).ConfigureAwait(false);
         using (response)
         {
-            if (MutatingMethods.Contains(options.Method))
+            if (!Reads.Contains(options.Method))
             {
                 // why: any mutation invalidates GET caches under the same path prefix, whether or not its
                 // answer can be read.
@@ -139,7 +139,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
             var parsed = Parse(body, status, requestId, summary, attempts);
             if (Answers.MissingKey(parsed, options.RequiredKeys) is { } missing)
             {
-                throw Unreadable($"answered without \"{missing}\"", body, status, requestId, summary, attempts, null);
+                throw Unreadable($"answered without a valid \"{missing}\"", body, status, requestId, summary, attempts, null);
             }
             cache?.Put(cacheKey, body, options.CacheTtl!.Value);
             return parsed;
@@ -193,7 +193,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
     private async Task<(HttpResponseMessage Response, byte[] Body, int Attempts)> SendAsync(
         RequestOptions options, RequestSummary summary, CancellationToken cancellationToken)
     {
-        var mutation = MutatingMethods.Contains(options.Method);
+        var mutation = !Reads.Contains(options.Method);
         var retrySafe = options.RetrySafe ?? !mutation;
         var idempotencyKey = options.IdempotencyKey ?? (mutation ? Guid.NewGuid().ToString() : null);
 
@@ -201,6 +201,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         {
             TesoteException failure;
             bool mayRepeat;
+            double? retryAfter = null;
             using var request = BuildRequest(options, idempotencyKey);
             try
             {
@@ -217,7 +218,9 @@ public sealed class Transport : IAsyncDisposable, IDisposable
                 }
                 using (response)
                 {
-                    failure = BuildApiException(summary, response, body, attempt);
+                    var envelope = Json.Parse(body) as JsonObject;
+                    retryAfter = AnswerHeaders.RetryAfter(response, envelope);
+                    failure = BuildApiException(summary, response, body, envelope, retryAfter, attempt);
                 }
                 mayRepeat = MayRepeat(failure, retrySafe);
             }
@@ -232,7 +235,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
             {
                 throw failure;
             }
-            await Task.Delay(Backoff(attempt, failure.RetryAfter), cancellationToken).ConfigureAwait(false);
+            await Task.Delay(Backoff(attempt, retryAfter), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -294,7 +297,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         }
 
         // why: the API answers 415 to any mutation without a Content-Type, even if the body is empty.
-        if (options.Body is not null || MutatingMethods.Contains(options.Method))
+        if (options.Body is not null || !Reads.Contains(options.Method))
         {
             var content = new ByteArrayContent(options.Body ?? []);
             content.Headers.TryAddWithoutValidation("Content-Type", "application/json");
@@ -330,7 +333,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         return new Uri(sb.ToString(), UriKind.Absolute);
     }
 
-    private TimeSpan Backoff(int attempt, int? retryAfterSeconds)
+    private TimeSpan Backoff(int attempt, double? retryAfterSeconds)
     {
         if (retryAfterSeconds is > 0)
         {
@@ -348,18 +351,19 @@ public sealed class Transport : IAsyncDisposable, IDisposable
         RequestSummary summary,
         HttpResponseMessage response,
         byte[] body,
+        JsonObject? envelope,
+        double? retryAfter,
         int attempt)
     {
         var bodyStr = Encoding.UTF8.GetString(body);
-        var envelope = Json.Parse(body) as JsonObject;
-
         var message = StringField(envelope, "error") ?? "HTTP " + (int)response.StatusCode;
         var errorCode = StringField(envelope, "error_code");
         var errorId = StringField(envelope, "error_id");
 
         return ErrorDispatcher.Dispatch(
             message, errorCode, (int)response.StatusCode, AnswerHeaders.First(response, "X-Request-Id"), errorId,
-            AnswerHeaders.RetryAfter(response, envelope), bodyStr, summary, attempt, null);
+            retryAfter is { } seconds ? (int)Math.Min(Math.Ceiling(seconds), int.MaxValue) : null,
+            bodyStr, summary, attempt, null);
     }
 
     private static string? StringField(JsonObject? obj, string key)
@@ -459,7 +463,4 @@ public sealed class Transport : IAsyncDisposable, IDisposable
             _httpClient.Dispose();
         }
     }
-
-    // why: convenience for tests that want to inspect the mutating-methods set.
-    internal static IReadOnlyCollection<string> MutatingMethodsView => MutatingMethods;
 }

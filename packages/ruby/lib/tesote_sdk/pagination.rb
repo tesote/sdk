@@ -6,7 +6,8 @@ module TesoteSdk
     # Cursor pagination (transactions index): walks `pagination.after_id` until
     # has_more is false. With only `transactions_before_id` in the query it walks
     # `pagination.before_id` instead, backwards from that transaction, newest first.
-    # Yields the page so callers can read the response envelope as needed.
+    # Yields the page so callers can read the response envelope as needed. No page is asked
+    # for twice: one that has more and names no new cursor raises a TransportError.
     class CursorEnumerator
       include Enumerable
 
@@ -22,6 +23,8 @@ module TesoteSdk
 
         query = @start_query.transform_keys(&:to_sym)
         backwards = query[:transactions_before_id] && query[:transactions_after_id].nil?
+        parameter = backwards ? :transactions_before_id : :transactions_after_id
+        asked = { query[parameter].to_s => true }
         loop do
           page = @fetch_page.call(query)
           yield page
@@ -29,14 +32,22 @@ module TesoteSdk
           pagination = pagination_hash(page)
           break unless pagination['has_more']
 
-          cursor = pagination[backwards ? 'before_id' : 'after_id']
-          break if cursor.nil? || cursor.to_s.empty?
-
-          query = query.merge((backwards ? :transactions_before_id : :transactions_after_id) => cursor)
+          cursor = new_cursor(pagination[backwards ? 'before_id' : 'after_id'], asked)
+          query = query.merge(parameter => cursor)
         end
       end
 
       private
+
+      def new_cursor(cursor, asked)
+        if cursor.to_s.empty? || asked.key?(cursor.to_s)
+          raise TransportError.new('the API has more transactions and names no new cursor',
+                                   error_code: 'INVALID_RESPONSE')
+        end
+
+        asked[cursor.to_s] = true
+        cursor
+      end
 
       def pagination_hash(page)
         return {} if page.nil?
@@ -59,14 +70,16 @@ module TesoteSdk
       end
     end
 
-    # Offset pagination: walks until has_more is false, advancing `offset` by the
-    # items the page has: the API can give fewer than `limit`. A page that is a
-    # hash advances it by `limit`. Yields each page.
+    # Offset pagination: walks until has_more is false or a page is empty, advancing
+    # `offset` by the items the page has: the API can give fewer than `limit`. A page
+    # that is a hash advances it by `limit`. Yields each page.
     class OffsetEnumerator
       include Enumerable
 
       def initialize(start_query: {}, limit: 50, &fetch_page)
         raise ArgumentError, 'block (fetch_page) is required' unless block_given?
+
+        raise Operations.invalid_argument('limit must be 1 or more') if limit.to_i < 1
 
         @start_query = start_query.dup
         @limit = limit
@@ -85,7 +98,10 @@ module TesoteSdk
 
           break unless page_has_more?(page)
 
-          offset += page.is_a?(Hash) ? @limit : page.items.size
+          size = page.is_a?(Hash) ? @limit : page.items.size
+          break if size.zero?
+
+          offset += size
         end
       end
 

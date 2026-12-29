@@ -16,19 +16,22 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `BulkResults` of a bulk fetch and `SyncSessions` of `SyncSessions.ListAsync` have the
   rows the API sends, with limit, offset and "has more".
 - Reading one account or one transaction returns the record.
+- The models still read `bulk_results` and `sync_sessions`, the names that 0.2.0 has for
+  `results` and `sessions`.
 - `Transactions.SyncLegacyAsync` takes the account in `SyncRequest.AccountId`, which it
   needs.
 - A request is sent again after 502, 503, 504, a timeout or a lost connection only when
-  a second run changes nothing: reads, bulk, and `Transactions.SyncAsync` with a cursor
-  of an earlier page. A sync without a cursor, an account sync and any other mutation
-  are sent once. A 429 is repeated for every request.
+  a second run changes nothing: `GET` and `HEAD`, bulk, and `Transactions.SyncAsync`
+  with a cursor of an earlier page. A sync without a cursor, an account sync and any
+  other request are sent once. A 429 is repeated for every request.
 - `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
-- A `Retry-After` of up to 60 seconds is waited for in full. After a longer one the error
-  comes at once, with `RetryAfter`.
+- A `Retry-After` of up to 60 seconds is waited for in full, to the part of a second.
+  After a longer one the error comes at once, with `RetryAfter`.
 - A mutation that succeeds clears its cached answers, also when its own cannot be read.
-- A 2xx answer that is not JSON, or that lacks a part of what the call returns, is
-  `TransportException` with the code `INVALID_RESPONSE`, not an empty result, and is not
-  cached. In a bulk fetch that holds for every account.
+- A 2xx answer that is not JSON, whatever media type it names, or that lacks a part of
+  what the call returns or has something else in its place, is `TransportException` with
+  the code `INVALID_RESPONSE`, not an empty result, and is not cached. In a bulk fetch
+  that holds for every account.
 - `RequestTimeout` runs until the last byte of the body.
 - Every mutation has a `Content-Type`, also without a body.
 - A header in `ExtraHeaders` replaces the one of the same name that the SDK sets.
@@ -42,6 +45,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An argument the API would ignore throws `ConfigException` before anything is sent:
   scope and cursors in a search; scope, pages and cursors in an export;
   `IncludeRunningBalance = true` in a sync, which a setting of the workspace decides.
+- A `perPage` or `limit` below 1, a `RetryPolicy` without an attempt and one name given
+  twice with different values throw `ConfigException` before anything is sent.
 - `Idempotency-Key` is still sent, for tracing. The API does not read it.
 
 ### Added

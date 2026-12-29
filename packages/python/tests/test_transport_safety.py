@@ -46,6 +46,25 @@ def test_post_is_sent_once_when_no_answer_comes(failure: Exception) -> None:
     assert len(opener.calls) == 1
 
 
+@pytest.mark.parametrize(("method", "sent"), [("HEAD", 2), ("PROPPATCH", 1), ("OPTIONS", 1)])
+def test_only_a_read_is_sent_again_unasked(method: str, sent: int) -> None:
+    transport, opener = make_transport([http_error(503, {}, {}), ok_response({})])
+    if sent == 1:
+        with pytest.raises(sdk.ServiceUnavailableError):
+            transport.request(method, "/v2/accounts")
+    else:
+        transport.request(method, "/v2/accounts")
+    assert len(opener.calls) == sent
+
+
+def test_only_a_read_is_cached() -> None:
+    opener = ScriptedOpener([ok_response({"n": 1}), ok_response({"n": 2})])
+    transport = Transport("k", opener=opener, cache_backend=InMemoryLRUCache())
+    for n in (1, 2):
+        answer = transport.request("POST", "/v2/transactions/bulk", body={"n": n}, cache_ttl=60)
+        assert answer.json == {"n": n}
+
+
 def test_post_marked_retry_safe_is_sent_again() -> None:
     transport, opener = make_transport(
         [http_error(503, {}, {}), ConnectionResetError("reset"), ok_response({"ok": True})]

@@ -57,7 +57,7 @@ class V2FieldsTest {
 
     @Test
     void list() {
-        answer("{\"total\":10000,\"total_capped\":true,\"transactions\":[],\"pagination\":{}}");
+        answer("{\"total\":10000,\"total_capped\":true,\"transactions\":[],\"pagination\":{\"has_more\":false,\"total_count\":0,\"total_pages\":0}}");
         assertTrue(client.transactions().listForAccount("a1").totalCapped());
     }
 

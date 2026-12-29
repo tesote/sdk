@@ -4,7 +4,18 @@ The only place that touches the network. Resource clients call `transport.reques
 
 Between the two sits the **operations table**: every operation with the parameter names it may send, one file per SDK. A resource method names its operation (`GET /v2/transactions/search`) and never writes a path. A parameter that is not in the table raises `ConfigError` before anything is sent, because the API ignores names it does not know.
 
-A second table has the **keys each answer must have**: `transactions` and `pagination` for a search, `added`, `modified`, `removed` and `has_more` for a sync, and for a bulk fetch `account_id`, `transactions` and `pagination.per_page` in the result of every account. An answer without one of them, or with null in its place, raises instead of reading as an empty result. `next_cursor` may be null.
+A second table has the **keys each answer must have**, each with the kind of value it holds:
+
+| Written as | The value is |
+|---|---|
+| `has_more` | anything but null |
+| `transactions[]` | a list whose entries are all objects |
+| `account{}` | an object |
+| `per_page#` | a number of 1 or more |
+| `pagination.has_more` | the key `has_more` of the object `pagination` |
+| `results[].account_id` | the key `account_id` of every entry of `results` |
+
+An answer that lacks one, or has something else in its place, raises instead of reading as an empty result. `next_cursor` may be null. The body of such an operation has to be JSON, whatever media type the answer names; the only operation without keys is the export, which returns a file.
 
 `bin/check_parity.py` compares both tables and the models with `spec/`.
 
@@ -43,18 +54,20 @@ Customers don't want a wire-protocol SDK pulling in transitive deps that conflic
 
 ## Retries
 
-Default: 3 retries, exponential backoff with jitter (`min(cap, base * 2^attempt) ± rand`), `base = 250ms`, `cap = 8s`. Configurable via `RetryPolicy { maxAttempts, baseDelay, maxDelay, retryOn }`.
+Default: 3 retries, exponential backoff with jitter (`min(cap, base * 2^attempt) ± rand`), `base = 250ms`, `cap = 8s`. Configurable via `RetryPolicy { maxAttempts, baseDelay, maxDelay, retryOn }`. `maxAttempts` counts the first one too; less than 1 raises `ConfigError` (in Go a negative number, as 0 means the default).
 
 A request is **retry-safe** when a second run changes nothing the first did not. The API does not read `Idempotency-Key`, so a key does not make a request safe.
 
 | Request | Retry-safe |
 |---|---|
-| Any `GET` | yes |
+| Any `GET` or `HEAD` | yes |
 | `POST /v2/transactions/bulk` | yes: it only reads |
 | Transaction sync with a `next_cursor` from an earlier page | yes: the page is the same |
 | Transaction sync without a cursor, or with `now` | no: it reads and moves the position the API stored for the key, so the second run skips what the first returned |
 | `POST /v2/accounts/{id}/sync` | no: it opens a session at the bank |
-| Any other mutation | no, unless the caller sets the `retrySafe` option of the transport |
+| Any other method, one the SDK does not know included | no, unless the caller sets the `retrySafe` option of the transport |
+
+The resource methods decide this for the syncs themselves; an option of the caller cannot make one repeat.
 
 | Failure | Sent again |
 |---|---|
@@ -64,7 +77,7 @@ A request is **retry-safe** when a second run changes nothing the first did not.
 | `429 SYNC_RATE_LIMIT_EXCEEDED` | never: the wait is longer than a retry budget; `retry_after` says how long |
 | `4xx` other than 429 | never |
 
-**`Retry-After`** comes from the header or the `retry_after` of the error envelope, rounded up to a second. Up to 60 seconds, the window of the API's rate limit, the transport waits; `maxDelay` bounds the backoff only. After a longer one the typed error is raised at once, for any status.
+**`Retry-After`** comes from the header or the `retry_after` of the error envelope. The transport waits for exactly that long, parts of a second included; the field of the error has whole seconds, rounded up. Up to 60 seconds, the window of the API's rate limit, the transport waits; `maxDelay` bounds the backoff only. After a longer one the typed error is raised at once, for any status.
 
 **The HTTP layer must not repeat a request by itself.** `net/http` sends a request with an `Idempotency-Key` again when a kept-alive connection drops, so in Go a mutation that is not retry-safe goes out with a body that cannot be read twice (`GetBody` is nil), an empty object if it has none. `Net::HTTP` has `max_retries = 0`. `fetch`, `java.net.http.HttpClient` and `SocketsHttpHandler` do not repeat a mutation; Python and PHP open a connection for each request.
 
@@ -80,7 +93,7 @@ API limits: 200 req/min per API key, 400 req/min per IP.
 
 ## Caching
 
-Two layers, both opt-in:
+Only a `GET` or a `HEAD` can be cached. Two layers, both opt-in:
 
 1. **HTTP-conditional** — for any `GET`, send `If-None-Match` / `If-Modified-Since` from the previous response when present; treat `304` as a cache hit.
 2. **TTL response cache** — in-memory LRU keyed on `(base URL, credential, method, path, sorted_query)`. Default off; opt-in per resource (`client.accounts.list({ cache: { ttl: 30 } })`). A mutation that succeeds removes the entries of its path (TypeScript and Ruby: all entries), before its own answer is read. The backends of Python and Go have no way to remove an entry: there it lives as long as its TTL.
@@ -88,7 +101,7 @@ Two layers, both opt-in:
 Both layers must:
 - Be pluggable — accept a `CacheBackend` interface so users can drop in Redis/memcached.
 - Be separate per credential: the key of an entry holds a SHA-256 of the `Authorization` value that the request sends, never a part of the value.
-- Hold only whole answers: the check for the keys an answer must have comes before the store. An entry that lacks one of them is not used.
+- Hold only whole answers: the check for the keys an answer must have comes before the store. An entry that lacks one of them, or cannot be read as the request asks, is not used.
 - Bypass when caller passes `cache: false`.
 
 ## Idempotency
@@ -104,7 +117,11 @@ The API does not read the header. It is for tracing a request in logs, and it ch
 
 Transaction lists use cursors, accounts, search and bulk use `page`/`per_page`, sync sessions use `limit`/`offset`. Where a method takes `limit`/`offset` and the API pages by number, they are sent as the page they name; a pair that names no page raises `ConfigError`. A page that is full counts as "there is more", because the API caps its totals.
 
-A list read backwards with `transactions_before_id` goes on from `before_id`. Transport exposes:
+A list read backwards with `transactions_before_id` goes on from `before_id`.
+
+An iterator never asks for a page twice. One that uses cursors raises when `has_more` is true and the cursor is missing, empty or one it has asked for before; one that counts pages or rows ends with an empty page.
+
+Transport exposes:
 
 - `client.transactions.list({ ... })` → one page + cursor metadata.
 - `client.transactions.listAll({ ... })` → async iterator/generator walking all pages.
@@ -113,6 +130,6 @@ Mid-iteration mutations to the underlying dataset surface as `MutationDuringPagi
 
 ## What the transport does NOT do
 
-- Validation of request values — type the public methods and trust them. Server returns 422 → SDK turns into a typed error. Names are checked, see the operations table.
+- Validation of request values — type the public methods and trust them. Server returns 422 → SDK turns into a typed error. Three things are checked before anything is sent and raise `ConfigError`: a name that is not in the operations table, a `per_page` or `limit` below 1, and one name given twice with different values.
 - Business logic — no "smart" merging of paginated results, no auto-creating dependent resources.
 - Persistence — no on-disk cache by default. Pluggable backend, off by default.

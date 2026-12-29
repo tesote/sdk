@@ -62,7 +62,10 @@ final class TransportConfig
             Transport::VERSION,
             PHP_VERSION,
         ));
-        $this->maxAttempts = max(1, (int) ($config['maxAttempts'] ?? 3));
+        $this->maxAttempts = (int) ($config['maxAttempts'] ?? 3);
+        if ($this->maxAttempts < 1) {
+            throw new ConfigException('maxAttempts must be 1 or more.');
+        }
         $this->baseDelayMs = max(1, (int) ($config['baseDelayMs'] ?? 250));
         $this->maxDelayMs = max($this->baseDelayMs, (int) ($config['maxDelayMs'] ?? 8000));
         $this->connectTimeoutMs = max(1, (int) ($config['connectTimeoutMs'] ?? 5000));

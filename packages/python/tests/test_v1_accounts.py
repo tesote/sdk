@@ -52,7 +52,8 @@ def test_list_returns_typed_account_list() -> None:
 
 
 def test_list_drops_none_query_params() -> None:
-    transport, opener = make_transport([ok_response({"accounts": [], "pagination": {}})])
+    page = {"accounts": [], "pagination": {"total_pages": 0}}
+    transport, opener = make_transport([ok_response(page)])
     AccountsResource(transport).list()
     # url has no query string at all
     assert "?" not in opener.calls[0]["url"]

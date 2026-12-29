@@ -29,11 +29,11 @@ final class TransactionSearchResult
             }
         }
 
-        $pagination = SearchPagination::fromArray(is_array($data['pagination'] ?? null) ? $data['pagination'] : []);
+        $pagination = is_array($data['pagination'] ?? null) ? SearchPagination::fromArray($data['pagination']) : null;
 
         return new self(
             transactions: $transactions,
-            total: $pagination->totalCount,
+            total: $pagination === null ? (int) ($data['total'] ?? 0) : $pagination->totalCount,
             pagination: $pagination,
         );
     }

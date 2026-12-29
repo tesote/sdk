@@ -49,6 +49,26 @@ func TestDo_POSTIsSentOnceWhenTheServerFails(t *testing.T) {
 	}
 }
 
+func TestDo_OnlyAReadIsSentAgainUnasked(t *testing.T) {
+	for method, want := range map[string]int32{"GET": 2, "HEAD": 2, "head": 2, "PROPPATCH": 1, "OPTIONS": 1} {
+		srv, hits := scriptedServer(t, answer{503, ``}, answer{200, ``})
+		_, err := newTestClient(t, srv).Do(context.Background(), method, "/v2/accounts", RequestOptions{})
+		if *hits != want || (err != nil) != (want == 1) {
+			t.Errorf("%s: sent %d times with err = %v, want %d", method, *hits, err, want)
+		}
+	}
+}
+
+func TestNewClient_RefusesARetryPolicyWithoutAnAttempt(t *testing.T) {
+	var refused *ConfigError
+	if _, err := NewClient(Options{APIKey: "k", RetryPolicy: RetryPolicy{MaxAttempts: -1}}); !errors.As(err, &refused) {
+		t.Errorf("-1: err = %v, want a ConfigError", err)
+	}
+	if _, err := NewClient(Options{APIKey: "k", RetryPolicy: RetryPolicy{BaseDelay: time.Second}}); err != nil {
+		t.Errorf("0, which means the default: err = %v", err)
+	}
+}
+
 func TestDo_POSTIsSentOnceWhenTheConnectionDrops(t *testing.T) {
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

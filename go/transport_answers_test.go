@@ -47,7 +47,8 @@ func TestDo_ALongRetryAfterIsNotWaitedFor(t *testing.T) {
 		"longer, in the body":     {"", `{"retry_after":3600}`, nil},
 		"longer than any int":     {"99999999999999999999", `{}`, nil},
 		"the same, in the body":   {"", `{"retry_after":99999999999999999999}`, nil},
-		"part of a second":        {"", `{"retry_after":1.5}`, []time.Duration{2 * time.Second}},
+		"part of a second":        {"", `{"retry_after":1.5}`, []time.Duration{1500 * time.Millisecond}},
+		"less than a second":      {"0.9", `{}`, []time.Duration{900 * time.Millisecond}},
 		"not a number of seconds": {"soon", `{}`, []time.Duration{0}},
 	} {
 		var hits int32
@@ -101,5 +102,18 @@ func TestDo_AMutationGoesOverADroppedConnectionOnce(t *testing.T) {
 		if n := atomic.LoadInt32(&posts); n != 1 {
 			t.Errorf("%s: the server got it %d times, want 1", name, n)
 		}
+	}
+}
+
+func TestDo_RetryAfterOfAnErrorIsWholeSeconds(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "0.9")
+		w.WriteHeader(422)
+	}))
+	defer srv.Close()
+	var apiErr *APIError
+	_, err := newTestClient(t, srv).Do(context.Background(), "GET", "/v2/accounts", RequestOptions{})
+	if !errors.As(err, &apiErr) || apiErr.RetryAfter != 1 {
+		t.Errorf("err = %+v, want RetryAfter 1", apiErr)
 	}
 }

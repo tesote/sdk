@@ -17,21 +17,28 @@ All notable changes to `tesote-sdk` (Ruby) are documented here. Format follows
   API sends, with limit, offset and "has more". The enumerators read every page,
   backwards too.
 - Reading one account or one transaction returns the record.
+- `from_hash` still reads `bulk_results` and `sync_sessions`, the names that 0.2.0 has
+  for `results` and `sessions`.
 - `transactions.sync_legacy` takes `account_id`, which it needs.
 - A request is sent again after 502, 503, 504, a timeout or a lost connection only when
-  a second run changes nothing: reads, bulk, and `transactions.sync` with a cursor of an
-  earlier page. A sync without a cursor, an account sync and any other mutation are sent
-  once. A 429 is repeated for every request.
+  a second run changes nothing: `GET` and `HEAD`, bulk, and `transactions.sync` with a
+  cursor of an earlier page. A sync without a cursor, an account sync and any other
+  request are sent once. A 429 is repeated for every request.
 - `QUERY_TIMEOUT` and `SYNC_RATE_LIMIT_EXCEEDED` are not repeated.
-- A `Retry-After` of up to 60 seconds is waited for in full. After a longer one the error
-  comes at once, with `retry_after`.
+- A `Retry-After` of up to 60 seconds is waited for in full, to the part of a second.
+  After a longer one the error comes at once, with `retry_after`.
 - A mutation that succeeds clears its cached answers, also when its own cannot be read.
-- A 2xx answer that is not JSON, or that lacks a part of what the call returns, is
-  `TransportError` with the code `INVALID_RESPONSE`, not an empty result, and is not
-  cached. In a bulk fetch that holds for every account.
+- A 2xx answer that is not JSON, whatever media type it names, or that lacks a part of
+  what the call returns or has something else in its place, is `TransportError` with the
+  code `INVALID_RESPONSE`, not an empty result, and is not cached. In a bulk fetch that
+  holds for every account.
+- The enumerators never ask for a page twice. They end with an empty page, and raise
+  `TransportError` when the API has more and names no new cursor.
 - The scores in `performance` are numbers or `nil`.
 - A request is sent as often as the retry rules of the SDK say; `Net::HTTP` adds none of
   its own.
+- `sync_sessions.each_page` reads the `limit` of its query; `page_size:` is another name
+  for it.
 - `transactions.search` takes an `account_id` alone. A page, `start_date` and `end_date` are
   no filter to the API; alone they raise `ArgumentError`.
 
@@ -40,7 +47,14 @@ All notable changes to `tesote-sdk` (Ruby) are documented here. Format follows
 - An argument the API would ignore raises `ConfigError` before anything is sent: scope
   and cursors in a search; scope, pages and cursors in an export;
   `include_running_balance` in a sync, which a setting of the workspace decides.
+- A `per_page`, `limit` or `page_size` below 1, a `max_attempts` below 1 and one name
+  given twice with different values raise `ConfigError` before anything is sent.
 - `Idempotency-Key` is still sent, for tracing. The API does not read it.
+- `sync` and `sync_legacy` are sent once without a cursor of an earlier page, also with
+  `retry_safe: true` in `opts`. Anything in `options:` raises `ConfigError`: the API
+  never read it.
+- The client keeps its own frozen copy of the API key, so `transport.api_key` cannot be
+  changed in place.
 
 ### Added
 

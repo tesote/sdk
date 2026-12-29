@@ -50,13 +50,14 @@ module TesoteSdk
       #
       # cursor is the next_cursor of the page before. Without it, or with 'now', the API goes on
       # from the position it stored for this API key and moves it, so such a call is never sent
-      # twice. options: raises for include_running_balance, which a setting of the workspace
-      # decides.
+      # twice, whatever opts: say. options: is what earlier versions sent and the API does not
+      # read; anything in it raises.
       def sync(account_id, count: nil, cursor: nil, options: nil, opts: {})
         raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
 
+        refuse_options(options)
         body = Operations.call(@transport, 'POST /v2/accounts/{account_id}/transactions/sync', account_id,
-                               params: { count: count, cursor: cursor, **sync_options(options) },
+                               params: { count: count, cursor: cursor },
                                opts: sync_opts(cursor, opts))
         Models::SyncResult.from_hash(body)
       end
@@ -66,9 +67,9 @@ module TesoteSdk
       def sync_legacy(account_id: nil, count: nil, cursor: nil, options: nil, opts: {})
         raise Operations.invalid_argument('account_id is required') if account_id.nil? || account_id.to_s.empty?
 
+        refuse_options(options)
         body = Operations.call(@transport, 'POST /v2/transactions/sync',
-                               params: { tesote_account_id: account_id, count: count, cursor: cursor,
-                                         **sync_options(options) },
+                               params: { tesote_account_id: account_id, count: count, cursor: cursor },
                                opts: sync_opts(cursor, opts))
         Models::SyncResult.from_hash(body)
       end
@@ -106,15 +107,15 @@ module TesoteSdk
       # offset is sent as page, so it must be a multiple of limit.
       # `opts:` is the transport options hash.
       def search(opts: {}, **filters)
-        filters = filters.compact
+        filters = filters.compact.transform_keys(&:to_sym)
         if filters.reject { |name, value| NO_FILTER.include?(name) || value.to_s.empty? }.empty?
           raise ArgumentError, 'a search needs q, account_id or a filter; ' \
                                'to the API a page, start_date and end_date are none'
         end
 
         account_id = filters.delete(:account_id)
-        if account_id && filters.key?(:tesote_account_id)
-          raise Operations.invalid_argument('give tesote_account_id or account_id, not both')
+        if account_id && filters.fetch(:tesote_account_id, account_id) != account_id
+          raise Operations.invalid_argument('tesote_account_id and account_id name two accounts')
         end
 
         filters[:tesote_account_id] = account_id if account_id
@@ -126,18 +127,19 @@ module TesoteSdk
 
       private
 
-      def sync_options(options)
-        given = (options || {}).compact.transform_keys(&:to_sym)
-        return given unless given.key?(:include_running_balance)
+      def refuse_options(options)
+        name = (options || {}).compact.keys.first
+        return if name.nil?
 
-        raise Operations.invalid_argument(
-          'include_running_balance is not a parameter: a setting of the workspace decides'
-        )
+        reason = 'give it beside options'
+        reason = 'a setting of the workspace decides' if name.to_s == 'include_running_balance'
+        raise Operations.invalid_argument("options has no #{name}: #{reason}")
       end
 
+      # The cursor alone decides that a sync may go out twice; opts can only forbid it.
       def sync_opts(cursor, opts)
         own_position = !['', 'now'].include?(cursor.to_s.strip)
-        { retry_safe: own_position }.merge(opts)
+        opts.merge(retry_safe: own_position && opts.fetch(:retry_safe, true))
       end
     end
   end

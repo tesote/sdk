@@ -257,7 +257,8 @@ final class ContractTest extends TestCaseBase
 
     public function testListKeepsTheCappedFlag(): void
     {
-        $this->enqueueOk(['total' => 10000, 'total_capped' => true, 'transactions' => [], 'pagination' => []]);
+        $page = ['transactions' => [], 'pagination' => ['has_more' => false]];
+        $this->enqueueOk(['total' => 10000, 'total_capped' => true] + $page);
         self::assertTrue($this->client()->accounts->listTransactions('a1')->totalCapped);
     }
 

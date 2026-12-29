@@ -15,7 +15,8 @@ export interface SearchPagination {
 
 export interface SearchResult {
   transactions: Transaction[];
-  pagination: SearchPagination;
   /** The same number as `pagination.total_count`. */
   total: number;
+  /** Always there in an answer; optional so that an object made for 0.2.0 still fits. */
+  pagination?: SearchPagination;
 }

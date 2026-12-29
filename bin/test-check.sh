@@ -225,20 +225,21 @@ seven_times() {
     }
   done
 }
-# differs <python> <line>...: changes v2 (the description), parity (the manifest) or codes.
+# differs <python> <line>...: changes v1 or v2 (the description), parity (the manifest) or codes.
 differs() {
   local change=$1
   shift
   rm -rf "$tmp/contract/spec"
   cp -r "$root/spec" "$tmp/contract/"
   "$python" - "$tmp/contract/spec" "$change" <<'PY'
+import copy
 import sys
 from pathlib import Path
 
 import yaml
 
 spec = Path(sys.argv[1])
-files = {"v2": spec / "v2.openapi.yaml", "parity": spec / "parity.yaml"}
+files = {"v1": spec / "v1.openapi.yaml", "v2": spec / "v2.openapi.yaml", "parity": spec / "parity.yaml"}
 names = {name: yaml.safe_load(file.read_text()) for name, file in files.items()}
 names["codes"] = (spec / "error_codes.txt").read_text().split()
 
@@ -247,13 +248,24 @@ def body(path, verb="post"):
     return names["v2"]["paths"][path][verb]["requestBody"]["content"]["application/json"]["schema"]["properties"]
 
 
-def answer(path, verb="post"):
-    for status, found in names["v2"]["paths"][path][verb]["responses"].items():
+def answer(path, verb="post", version="v2", *inside):
+    """The fields of an answer, or of an object inside it, which is this route's own afterwards."""
+    def resolved(schema):
+        while "$ref" in schema:
+            schema = names[version]["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]]
+        return schema
+
+    for status, found in names[version]["paths"][path][verb]["responses"].items():
         if str(status).startswith("2"):
-            schema = found["content"]["application/json"]["schema"]
-            while "$ref" in schema:
-                schema = names["v2"]["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]]
-            return schema["properties"]
+            holder, key = found["content"]["application/json"], "schema"
+            for name in [None, *inside]:
+                if name:
+                    holder, key = holder[key]["properties"], name
+                holder[key] = copy.deepcopy(resolved(holder[key]))
+                if "items" in holder[key]:
+                    holder, key = holder[key], "items"
+                    holder[key] = copy.deepcopy(resolved(holder[key]))
+            return holder[key]["properties"]
 
 
 exec(sys.argv[2], {**names, "body": body, "answer": answer})
@@ -294,7 +306,19 @@ for route in "$sync" /transactions/sync; do
     "[A-Za-z]+: the field renamed of POST /v2${route/accountId/account_id} is dropped"
 done
 differs 'answer("/transactions/search", "get").pop("pagination")' \
-  'GET /v2/transactions/search: the answer has no pagination'
+  'GET /v2/transactions/search: the answer has no pagination.total_count'
+# A field that only the entries of one list have got, and one beside the object an answer is for.
+for version in v1 v2; do
+  differs "answer('/accounts', 'get', '$version', 'accounts')['added'] = {'type': 'string'}" \
+    "Account: the field added of GET /$version/accounts accounts is dropped"
+done
+differs 'answer("/accounts/{accountId}", "get")["added"] = {"type": "string"}' \
+  'GET /v2/accounts/[{][}]: the field added of the answer is dropped'
+# A list that is an object now, and an object that no model is compared with.
+differs 'answer("/transactions/search", "get")["transactions"] = {"type": "object", "properties": {"id": {}}}' \
+  'GET /v2/transactions/search: transactions[[][]]: the answer has transactions[{][}]'
+differs 'answer("/accounts", "get", "v2", "accounts", "bank")["country"] = {"type": "object", "properties": {"code": {}}}' \
+  'GET /v2/accounts accounts bank country: under no model in spec/parity.yaml'
 # An operation with another path; an error code with another name, another class, no entry.
 differs 'v2["paths"]["/transactions/renamed"] = v2["paths"].pop("/transactions/bulk")' \
   'POST /v2/transactions/bulk: the API has no such operation' \

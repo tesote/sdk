@@ -17,6 +17,7 @@ use Tesote\Sdk\Internal\JsonCodec;
 use Tesote\Sdk\Internal\RateLimitTracker;
 use Tesote\Sdk\Internal\RequestBuilder;
 use Tesote\Sdk\Internal\RequestSummarizer;
+use Tesote\Sdk\Internal\RetryAfter;
 use Tesote\Sdk\Internal\RetryPolicy;
 use Tesote\Sdk\Internal\TransportConfig;
 use Tesote\Sdk\Internal\Uuid;
@@ -97,11 +98,12 @@ final class Transport
      *     requiredKeys?: list<string>,
      * } $opts headers: each replaces the SDK's own of the same name.
      *     retrySafe: the request may be sent again when its answer is lost. Default:
-     *     true for a read, false for a POST, PUT, PATCH or DELETE. The API does not read
-     *     Idempotency-Key, so a key does not make a request safe.
-     *     requiredKeys: what a JSON answer must have, and not as null; one without is not
-     *     cached and throws a TransportException. "results.account_id" is the key
-     *     account_id of results, or of every entry when results is a list.
+     *     true for a read (GET, HEAD), false for the rest. The API does not read
+     *     Idempotency-Key, so a key does not make a request safe. Only a read is cached.
+     *     requiredKeys: what the answer must have, and not as null; one without is not
+     *     cached and throws a TransportException. "results[]" is a list of objects,
+     *     "account{}" an object, "per_page#" a number of 1 or more, and
+     *     "results[].account_id" the key account_id of every entry of results.
      *
      * @return array<mixed>|null
      */
@@ -150,9 +152,11 @@ final class Transport
         } catch (\JsonException $e) {
             throw $unreadable('the answer is not JSON', $e);
         }
-        $missing = Answers::missingKey($decoded, $requiredKeys);
+        $missing = $requiredKeys === []
+            ? null
+            : Answers::missingKey(json_decode($result->body), $requiredKeys);
         if ($missing !== null) {
-            throw $unreadable("the answer has no \"$missing\"");
+            throw $unreadable("the answer has no valid \"$missing\"");
         }
 
         if ($cached) {
@@ -239,7 +243,8 @@ final class Transport
             if (!$again || $attempt >= $this->maxAttempts) {
                 throw $error;
             }
-            $this->backoff->sleep($this->backoff->delayMs($attempt, $error->retryAfter));
+            $seconds = RetryAfter::seconds($result->headers, $result->body);
+            $this->backoff->sleep($this->backoff->delayMs($attempt, $seconds));
         }
     }
 

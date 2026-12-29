@@ -20,7 +20,9 @@ import yaml
 
 VERBS = ("get", "post", "put", "patch", "delete")
 OPERATION = re.compile(r"(?:GET|POST|PUT|PATCH|DELETE) /\S*")
-QUOTED = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'|%w\[([^\]]*)\]")
+QUOTED = re.compile(r"\"([^\"\n]*)\"|'([^'\n]*)'|%w\[((?:[^\[\]]|\[\])*)\]")
+# How a key of an answers table says what its value is: a list of objects, an object, a number.
+KINDS = "[]{}#"
 # A request that does not go through the table of operations.
 DIRECT = re.compile(r"(?i)(?<![a-z])transport(?:\.|->)request\w*(?:<[^()]*>)?\(|\bclient\.Do\(")
 SLASHES = r"/\*.*?\*/|(?<!:)//[^\n]*"
@@ -155,6 +157,33 @@ class Description:
         roots = "|".join(sorted({re.escape(name.split("/")[1]) for name in self.query}))
         return re.compile(rf"[\"'`]((?:(?:GET|POST|PUT|PATCH|DELETE) )?/(?:{roots})(?:[/?][^\"'`\s]*)?)(?=[\"'`\s])")
 
+    def places(self) -> Iterator[str]:
+        """Every object of every answer, as "GET /path key key"."""
+
+        def inside(doc: Any, schema: Any, place: str) -> Iterator[str]:
+            found = fields(doc, schema)
+            if found:
+                yield place
+            for name, value in found.items():
+                yield from inside(doc, value, f"{place} {name}")
+
+        for operation, (doc, schema) in self.answers.items():
+            yield from inside(doc, schema, operation)
+
+    def misread(self, operation: str, key: str) -> str | None:
+        """What is wrong with a key of an answers table; None when the answer has it and it is so."""
+        doc, schema = self.answers.get(operation, ({}, {}))
+        steps = key.split(".")
+        for at, step in enumerate(steps, 1):
+            name = step.rstrip(KINDS)
+            if name not in fields(doc, schema):
+                return f"the answer has no {key}"
+            schema = resolve(doc, fields(doc, schema)[name])
+            written = step.removeprefix(name) or ("{}" if at < len(steps) else "")
+            if written not in kinds(schema):
+                return f"{key}: the answer has {' or '.join(name + kind for kind in kinds(schema))}"
+        return None
+
     def fields_at(self, place: str) -> set[str]:
         """The names of the object at "GET /path key key"; none when there is no such object."""
         verb, path, *keys = place.split()
@@ -186,6 +215,16 @@ def fields(doc: Any, schema: Any) -> dict[str, Any]:
     for part in [*schema.get("allOf", []), *schema.get("oneOf", []), *schema.get("anyOf", [])]:
         found.update(fields(doc, part))
     return found
+
+
+def kinds(schema: Any) -> tuple[str, ...]:
+    """The ways an answers table may write a value of this schema."""
+    types = schema.get("type", [])
+    if "items" in schema:
+        return ("[]",)
+    if "integer" in types or "number" in types:
+        return ("", "#")
+    return ("{}",) if "object" in types or "properties" in schema or "allOf" in schema else ("",)
 
 
 class Sdk:
@@ -254,6 +293,7 @@ class Contract:
         self.exceptions = exceptions
         self.not_covered = {plain(name) for name in exceptions["not_covered"]}
         self.undocumented = {plain(op): set(names) for op, names in exceptions["undocumented"].items()}
+        self.modelled = {place_of(place) for model in exceptions["models"] for place in model["from"]}
         self.error_classes = {code: [camel(code)] for code in self.codes}
         self.error_classes |= {error["code"]: [error["class"]] for error in errors}
         for code, names in exceptions["other_error_classes"].items():
@@ -319,10 +359,13 @@ class Contract:
         for operation in sorted((set(sdk.operations) & set(self.api.query)) - files - set(sdk.answers)):
             yield f"{operation}: not in {sdk.source.answers}"
         for operation, keys in sorted(sdk.answers.items()):
-            for key in sorted(keys):
-                *way, last = key.split(".")
-                if last not in self.api.fields_at(" ".join([operation, *way])):
-                    yield f"{operation}: the answer has no {key}"
+            wrong = [self.api.misread(operation, key) for key in sorted(keys)]
+            yield from (f"{operation}: {problem}" for problem in wrong if problem)
+            if operation not in self.modelled:
+                # An envelope: the SDK takes out what it has a key for, and drops the rest.
+                read = {re.split(r"\W", key)[0] for key in keys}
+                for name in sorted(self.api.fields_at(operation) - read):
+                    yield f"{operation}: the field {name} of the answer is dropped"
 
     def _codes(self, sdk: Sdk) -> Iterator[str]:
         for code in sorted(self.codes - self.not_covered):
@@ -353,9 +396,20 @@ class Contract:
                         yield f"{name}.{field}: {place} has no such field"
                     for field in sorted(documented - sdk.models[name] - here(model.get("unread"))):
                         yield f"{name}: the field {field} of {place} is dropped"
+        for place in self.api.places():
+            verb, path, *inside = place.split()
+            # An answer itself needs none: _answers looks at the envelopes.
+            if inside and place not in self.modelled and f"{verb} {path}" not in self.not_covered:
+                yield f"{place}: under no model in spec/parity.yaml"
         for name in sorted(set(sdk.models) - seen):
             if sdk.models[name]:
                 yield f"{name}: not under contract.models in spec/parity.yaml"
+
+
+def place_of(place: str) -> str:
+    """A place of the manifest as Description.places writes it."""
+    verb, path, *keys = place.split()
+    return " ".join([plain(f"{verb} {path}"), *keys])
 
 
 def camel(code: str) -> str:

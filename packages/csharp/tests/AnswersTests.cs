@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json.Nodes;
 using Tesote.Sdk.Errors;
 using Tesote.Sdk.Internal;
 using Tesote.Sdk.V1;
@@ -13,8 +15,10 @@ namespace Tesote.Sdk.Tests;
 /// <summary>What a whole answer is, and that nothing less is returned or cached.</summary>
 public sealed class AnswersTests
 {
-    private const string Accounts = "{\"accounts\":[],\"pagination\":{}}";
-    private const string List = "{\"transactions\":[],\"pagination\":{}}";
+    private const string Accounts = "{\"accounts\":[],\"pagination\":{\"total_pages\":0}}";
+    private const string List = "{\"transactions\":[],\"pagination\":{\"has_more\":false,\"total_count\":0}}";
+    private const string Account = "{\"account\":{\"id\":\"a1\"}}";
+    private const string One = "{\"transaction\":{\"id\":\"t1\"}}";
     private const string Sync = "{\"added\":[],\"modified\":[],\"removed\":[],\"next_cursor\":null,\"has_more\":false}";
 
     private readonly ScriptedHandler _api = new();
@@ -36,6 +40,13 @@ public sealed class AnswersTests
         {
             (Accounts, () => v1.Accounts.ListAsync()),
             (List, () => v1.Transactions.ListForAccountAsync("a1")),
+            (Account, () => v1.Accounts.GetAsync("a1")),
+            (One, () => v1.Transactions.GetAsync("t1")),
+            (Account, () => v2.Accounts.GetAsync("a1")),
+            (One, () => t.GetAsync("t1")),
+            ("{\"client\":{\"id\":\"c1\"}}", () => v2.Status.WhoamiAsync()),
+            ("{\"sessions\":[]}", () => v2.SyncSessions.ListAsync("a1")),
+            ("{\"results\":[]}", () => t.BulkAsync(["a1"])),
             (Accounts, () => v2.Accounts.ListAsync()),
             (List, () => t.ListForAccountAsync("a1")),
             (List, () => t.SearchAsync("x")),
@@ -45,15 +56,63 @@ public sealed class AnswersTests
         {
             _api.Answer(whole);
             await call();
-            foreach (var key in new[] { "accounts", "transactions", "pagination", "added", "modified", "removed", "has_more" })
+            foreach (var (key, value) in JsonNode.Parse(whole)!.AsObject())
             {
-                if (whole.Contains($"\"{key}\"", StringComparison.Ordinal))
+                if (key == "next_cursor")
                 {
-                    _api.Answer(whole.Replace($"\"{key}\"", "\"other\"", StringComparison.Ordinal));
+                    continue;
+                }
+                _api.Answer(whole.Replace($"\"{key}\"", "\"other\"", StringComparison.Ordinal));
+                await AssertUnreadable(key, call);
+                foreach (var wrong in Wrong(key, value!))
+                {
+                    var half = JsonNode.Parse(whole)!.AsObject();
+                    half[key] = JsonNode.Parse(wrong);
+                    _api.Answer(half.ToJsonString());
                     await AssertUnreadable(key, call);
                 }
             }
         }
+    }
+
+    /// <summary>What a key must not be: neither null, nor an object for a list, nor a list for an object.</summary>
+    private static string[] Wrong(string key, JsonNode value) => value switch
+    {
+        JsonArray => ["null", "{}", "false", "[null]", "[[]]"],
+        JsonObject when key == "pagination" => ["null", "[]", "false", "{}"],
+        JsonObject => ["null", "[]", "false", "[{}]"],
+        _ => ["null"],
+    };
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("\"50\"")]
+    [InlineData("true")]
+    public async Task ABulkReadNeedsAPageSizeToTellAFullPage(string size)
+    {
+        _api.Answer("{\"results\":[{\"account_id\":\"a1\",\"transactions\":[],\"pagination\":{\"per_page\":" + size + "}}]}");
+        using var client = new V2Client(_api.Options());
+        await AssertUnreadable("per_page", () => client.Transactions.BulkAsync(["a1"]));
+    }
+
+    [Theory]
+    [InlineData("text/html")]
+    [InlineData("text/plain")]
+    [InlineData("application/json")]
+    public async Task TheBodyAndNotTheMediaTypeMakesAnAnswer(string type)
+    {
+        foreach (var body in new[] { "<html>Sign in</html>", Accounts })
+        {
+            _api.Then(() => new HttpResponseMessage { Content = new StringContent(body, Encoding.UTF8, type) });
+        }
+        var options = _api.Options();
+        options.CacheBackend = new InMemoryCacheBackend();
+        using var client = new V2Client(options);
+        await AssertUnreadable("not JSON", () => client.Accounts.ListAsync());
+        Assert.Empty((await client.Accounts.ListAsync()).Accounts);
+        Assert.Empty((await client.Accounts.ListAsync()).Accounts);
+        Assert.Equal(2, _api.Sent.Count);
     }
 
     [Theory]
@@ -72,7 +131,7 @@ public sealed class AnswersTests
     [Fact]
     public async Task OnlyAWholeAnswerIsCached()
     {
-        _api.Answer("{}").Answer("{\"accounts\":[{\"id\":\"a1\"}],\"pagination\":{}}");
+        _api.Answer("{}").Answer(Accounts.Replace("[]", "[{\"id\":\"a1\"}]", StringComparison.Ordinal));
         var options = _api.Options();
         options.CacheBackend = new InMemoryCacheBackend();
         using var client = new V2Client(options);
@@ -158,15 +217,27 @@ public sealed class AnswersTests
     }
 
     [Theory]
-    [InlineData("1", "")]
-    [InlineData("", ",\"retry_after\":0.5")]
-    public async Task AShortRetryAfterIsWaitedForInFull(string header, string inBody)
+    [InlineData("1", "", 1000)]
+    [InlineData("0.4", "", 400)]
+    [InlineData("", ",\"retry_after\":0.4", 400)]
+    public async Task AShortRetryAfterIsWaitedForInFull(string header, string inBody, int milliseconds)
     {
         _api.Then(() => Limited(header, inBody)).Answer("{}");
         using var t = new Transport(_api.Options());
-        var call = t.RequestAsync(RequestOptions.Get("/v2/accounts"));
-        Assert.NotSame(call, await Task.WhenAny(call, Task.Delay(TimeSpan.FromMilliseconds(900))));
-        await call;
+        var watch = Stopwatch.StartNew();
+        await t.RequestAsync(RequestOptions.Get("/v2/accounts"));
+        Assert.InRange(watch.ElapsedMilliseconds, milliseconds - 20, milliseconds + 500);
+    }
+
+    [Fact]
+    public async Task RetryAfterOfAnExceptionIsWholeSeconds()
+    {
+        _api.Then(() => Limited("0.4", string.Empty));
+        var options = _api.Options();
+        options.RetryPolicy = options.RetryPolicy! with { MaxAttempts = 1 };
+        using var t = new Transport(options);
+        var ex = await Assert.ThrowsAsync<RateLimitExceededException>(() => t.RequestAsync(RequestOptions.Get("/v2/accounts")));
+        Assert.Equal(1, ex.RetryAfter);
     }
 
     private static HttpResponseMessage Limited(string header, string inBody)

@@ -29,12 +29,14 @@ final class SyncSessionList
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param array<string, mixed> $data the page too when $limit and $offset are not given
      */
-    public static function fromArray(array $data, int $limit = self::DEFAULT_LIMIT, int $offset = 0): self
+    public static function fromArray(array $data, ?int $limit = null, ?int $offset = null): self
     {
+        $limit ??= (int) ($data['limit'] ?? 0);
         $sessions = [];
-        foreach ((is_array($data['sessions'] ?? null) ? $data['sessions'] : []) as $entry) {
+        $given = $data['sessions'] ?? $data['sync_sessions'] ?? null;
+        foreach ((is_array($given) ? $given : []) as $entry) {
             if (is_array($entry)) {
                 $sessions[] = SyncSession::fromArray($entry);
             }
@@ -43,8 +45,8 @@ final class SyncSessionList
         return new self(
             syncSessions: $sessions,
             limit: $limit,
-            offset: $offset,
-            hasMore: count($sessions) >= $limit,
+            offset: $offset ?? (int) ($data['offset'] ?? 0),
+            hasMore: (bool) ($data['has_more'] ?? ($limit > 0 && count($sessions) >= $limit)),
             total: (int) ($data['total'] ?? 0),
         );
     }

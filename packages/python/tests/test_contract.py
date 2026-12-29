@@ -296,7 +296,8 @@ def test_iter_goes_backwards_when_only_transactions_before_id_is_given() -> None
 
 
 def test_list_has_the_capped_flag_and_the_external_service_id_filter() -> None:
-    answer = {"total": 10000, "total_capped": True, "transactions": [], "pagination": {}}
+    pagination = {"has_more": False}
+    answer = {"total": 10000, "total_capped": True, "transactions": [], "pagination": pagination}
     transport, opener = make_transport([ok_response(answer)])
     resource = TransactionsResource(transport)
     assert resource.list_for_account("a1", external_service_id="R1").total_capped is True

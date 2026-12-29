@@ -13,6 +13,8 @@ from tesote_sdk.transport import InMemoryLRUCache, Transport
 from tesote_sdk.v1.accounts import AccountsResource as V1Accounts
 from tesote_sdk.v1.transactions import TransactionsResource as V1Transactions
 from tesote_sdk.v2.accounts import AccountsResource
+from tesote_sdk.v2.status import StatusResource
+from tesote_sdk.v2.sync_sessions import SyncSessionsResource
 from tesote_sdk.v2.transactions import TransactionsResource
 
 from ._helpers import make_transport
@@ -20,6 +22,7 @@ from .conftest import ScriptedOpener, http_error, ok_response
 
 ACCOUNTS: Dict[str, Any] = {"accounts": [], "pagination": {"total_pages": 1}}
 LIST: Dict[str, Any] = {"transactions": [], "pagination": {"has_more": False}}
+SEARCH: Dict[str, Any] = {"transactions": [], "pagination": {"total_count": 0}}
 SYNC: Dict[str, Any] = {
     "added": [],
     "modified": [],
@@ -33,7 +36,14 @@ READS: Dict[str, Any] = {
     "v1 list": (LIST, lambda t: V1Transactions(t).list_for_account("a1")),
     "v2 accounts": (ACCOUNTS, lambda t: AccountsResource(t).list()),
     "v2 list": (LIST, lambda t: TransactionsResource(t).list_for_account("a1")),
-    "search": (LIST, lambda t: TransactionsResource(t).search("x")),
+    "search": (SEARCH, lambda t: TransactionsResource(t).search("x")),
+    "v1 account": ({"account": {"id": "a1"}}, lambda t: V1Accounts(t).get("a1")),
+    "v1 one": ({"transaction": {"id": "t1"}}, lambda t: V1Transactions(t).get("t1")),
+    "v2 account": ({"account": {"id": "a1"}}, lambda t: AccountsResource(t).get("a1")),
+    "v2 one": ({"transaction": {"id": "t1"}}, lambda t: TransactionsResource(t).get("t1")),
+    "sessions": ({"sessions": []}, lambda t: SyncSessionsResource(t).list("a1")),
+    "bulk": ({"results": []}, lambda t: TransactionsResource(t).bulk(["a1"])),
+    "whoami": ({"client": {"id": "c1"}}, lambda t: StatusResource(t).whoami()),
     "sync": (SYNC, lambda t: TransactionsResource(t).sync("a1", cursor="c0")),
     "older sync": (SYNC, lambda t: TransactionsResource(t).sync_legacy(account_id="a1")),
 }
@@ -45,7 +55,12 @@ def test_half_an_answer_is_an_error(name: str) -> None:
     call(make_transport([ok_response(whole)])[0])
     for key in set(whole) - {"next_cursor"}:
         without = {k: v for k, v in whole.items() if k != key}
-        for half in (without, {**whole, key: None}):
+        wrong: List[Any] = [None]
+        if isinstance(whole[key], list):
+            wrong += [{}, False, [None], [[]]]
+        if isinstance(whole[key], dict):
+            wrong += [[], False, [whole[key]], {} if key == "pagination" else "x"]
+        for half in (without, *({**whole, key: value} for value in wrong)):
             transport, _ = make_transport([ok_response(half)])
             with pytest.raises(sdk.TransportError, match=key) as exc:
                 call(transport)
@@ -61,6 +76,28 @@ def test_bulk_needs_every_key_of_every_account(key: str) -> None:
     transport, _ = make_transport([ok_response({"results": entries})])
     with pytest.raises(sdk.TransportError, match=key):
         TransactionsResource(transport).bulk(["a0", "a1"])
+
+
+@pytest.mark.parametrize("per_page", [0, -1, "50", True])
+def test_bulk_needs_a_page_size_to_tell_a_full_page(per_page: Any) -> None:
+    entry = {"account_id": "a1", "transactions": [], "pagination": {"per_page": per_page}}
+    transport, _ = make_transport([ok_response({"results": [entry]})])
+    with pytest.raises(sdk.TransportError, match="per_page"):
+        TransactionsResource(transport).bulk(["a1"])
+
+
+@pytest.mark.parametrize("media_type", ["text/html", "text/plain", "application/json", ""])
+def test_the_body_and_not_the_media_type_makes_an_answer(media_type: str) -> None:
+    headers = {"Content-Type": media_type} if media_type else {}
+    page = ok_response(b"<html>Sign in</html>", headers=headers)
+    opener = ScriptedOpener([page, ok_response(ACCOUNTS, headers=headers)])
+    accounts = AccountsResource(
+        Transport("k", opener=opener, cache_backend=InMemoryLRUCache())
+    )
+    with pytest.raises(sdk.TransportError, match="not valid JSON") as exc:
+        accounts.list(cache_ttl=60)
+    assert exc.value.error_code == "INVALID_RESPONSE"
+    assert accounts.list(cache_ttl=60).accounts == []
 
 
 def test_only_a_whole_answer_is_cached() -> None:
@@ -86,7 +123,7 @@ def test_an_entry_that_is_no_whole_answer_is_not_used() -> None:
 
 @pytest.mark.parametrize("params", [{"account_id": "a1"}, {"filters": {"status": "posted"}}])
 def test_search_takes_one_filter_alone(params: Dict[str, Any]) -> None:
-    transport, opener = make_transport([ok_response(LIST)])
+    transport, opener = make_transport([ok_response(SEARCH)])
     TransactionsResource(transport).search(**params)
     assert len(opener.calls) == 1
 
@@ -144,12 +181,20 @@ def test_a_long_retry_after_is_not_waited_for(
     assert waits == []
 
 
-@pytest.mark.parametrize(("header", "wait"), [("60", 60), ("1.5", 2)])
-def test_up_to_a_minute_is_waited_for_in_full(header: str, wait: int, waits: List[float]) -> None:
-    transport, opener = make_transport([_limited(header, {}), ok_response({})])
-    transport.request("GET", "/v2/accounts")
-    assert len(opener.calls) == 2
-    assert waits == [wait]
+@pytest.mark.parametrize("wait", [60, 1.5, 0.9])
+def test_up_to_a_minute_is_waited_for_in_full(wait: float, waits: List[float]) -> None:
+    for limited in (_limited(str(wait), {}), _limited(None, {"retry_after": wait})):
+        transport, _ = make_transport([limited, ok_response({})])
+        transport.request("GET", "/v2/accounts")
+    assert waits == [wait, wait]
+
+
+def test_retry_after_of_an_error_is_whole_seconds(waits: List[float]) -> None:
+    transport, _ = make_transport([_limited("0.9", {})] * 3)
+    with pytest.raises(sdk.RateLimitExceededError) as exc:
+        transport.request("GET", "/v2/accounts")
+    assert exc.value.retry_after == 1
+    assert waits == [0.9, 0.9]
 
 
 def test_a_retry_after_that_is_no_number_is_left_out(waits: List[float]) -> None:

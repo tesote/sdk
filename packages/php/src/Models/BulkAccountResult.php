@@ -35,7 +35,8 @@ final class BulkAccountResult
         }
         $pagination = is_array($data['pagination'] ?? null) ? $data['pagination'] : [];
         // why: total_count is capped by the API, so a full page is the sign that there is another.
-        $pagination['has_more'] = count($transactions) >= (int) ($pagination['per_page'] ?? 0);
+        $perPage = (int) ($pagination['per_page'] ?? 0);
+        $pagination['has_more'] ??= $perPage > 0 && count($transactions) >= $perPage;
 
         return new self(
             accountId: (string) ($data['account_id'] ?? ''),

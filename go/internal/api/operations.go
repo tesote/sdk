@@ -99,12 +99,18 @@ type Options struct {
 var placeholder = regexp.MustCompile(`\{\w+\}`)
 
 // Call sends an operation, with ids for its path in order. It returns a
-// *tesote.ConfigError, and sends nothing, for a parameter the API does not have.
+// *tesote.ConfigError, and sends nothing, for a parameter the API does not have
+// and for a page of less than one row.
 func Call(ctx context.Context, client *tesote.Client, operation string, opts Options, ids ...string) (*tesote.Response, error) {
 	method, path, _ := strings.Cut(operation, " ")
 	for name := range opts.Params {
 		if !has(Operations[operation], name) {
 			return nil, &tesote.ConfigError{Field: name, Message: operation + " has no such parameter; the API would ignore it"}
+		}
+	}
+	for _, name := range []string{"per_page", "limit"} {
+		if size, ok := opts.Params[name].(int); ok && size < 1 {
+			return nil, &tesote.ConfigError{Field: name, Message: "must be 1 or more"}
 		}
 	}
 	for _, id := range ids {

@@ -49,9 +49,9 @@ export class V2SyncSessionsClient {
     let offset = params.offset ?? 0;
     while (true) {
       const page = await this.list(accountId, { ...params, offset });
-      yield* page.sessions;
-      if (!page.has_more) return;
-      offset += page.sessions.length;
+      yield* page.sync_sessions;
+      if (!page.has_more || page.sync_sessions.length === 0) return;
+      offset += page.sync_sessions.length;
     }
   }
 

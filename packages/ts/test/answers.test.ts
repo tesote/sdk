@@ -15,7 +15,7 @@ import { callAt, getHeader, jsonResponse, makeFetchMock, rawResponse } from './h
 const JSON_TYPE = { 'content-type': 'application/json' };
 const failure = (p: Promise<unknown>) => p.catch((e: unknown) => e) as Promise<TesoteError>;
 
-const page = { pagination: { total_count: 0 } };
+const page = { pagination: { total_count: 0, total_pages: 0, has_more: false } };
 const sync = { added: [], modified: [], removed: [], next_cursor: null, has_more: false };
 const entry = (account_id: string) => ({
   account_id,
@@ -30,6 +30,13 @@ const READS: [string, Record<string, unknown>, Call][] = [
   ['v2 accounts', { accounts: [], ...page }, (v2) => v2.accounts.list()],
   ['v2 list', { transactions: [], ...page }, (v2) => v2.transactions.listForAccount('a1')],
   ['search', { transactions: [], ...page }, (v2) => v2.transactions.search({ q: 'x' })],
+  ['v1 account', { account: { id: 'a1' } }, (_, v1) => v1.accounts.get('a1')],
+  ['v1 one', { transaction: { id: 't1' } }, (_, v1) => v1.transactions.get('t1')],
+  ['v2 account', { account: { id: 'a1' } }, (v2) => v2.accounts.get('a1')],
+  ['v2 one', { transaction: { id: 't1' } }, (v2) => v2.transactions.get('t1')],
+  ['sessions', { sessions: [] }, (v2) => v2.syncSessions.list('a1')],
+  ['bulk', { results: [] }, (v2) => v2.transactions.bulk({ account_ids: ['a1'] })],
+  ['whoami', { client: { id: 'c1' } }, (v2) => v2.status.whoami()],
   ['sync', sync, (v2) => v2.transactions.sync('a1', { cursor: 'c0' })],
   ['older sync', sync, (v2) => v2.transactions.syncLegacy({ account_id: 'a1' })],
 ];
@@ -45,13 +52,15 @@ describe('half an answer', () => {
     const { v1, v2 } = clients(jsonResponse(200, whole));
     await call(v2, v1);
     for (const key of Object.keys(whole).filter((name) => name !== 'next_cursor')) {
-      for (const half of [
-        { ...whole, [key]: undefined },
-        { ...whole, [key]: null },
-      ]) {
-        const { v1, v2 } = clients(jsonResponse(200, half));
+      const value = whole[key];
+      const wrong: unknown[] = [undefined, null];
+      if (Array.isArray(value)) wrong.push({}, false, [null], [[]]);
+      else if (typeof value === 'object') wrong.push([], false, [value]);
+      if (key === 'pagination') wrong.push({});
+      for (const other of wrong) {
+        const { v1, v2 } = clients(jsonResponse(200, { ...whole, [key]: other }));
         const err = await failure(call(v2, v1));
-        expect(err, key).toBeInstanceOf(TransportError);
+        expect(err, `${key}: ${JSON.stringify(other)}`).toBeInstanceOf(TransportError);
         expect(err.errorCode).toBe('INVALID_RESPONSE');
         expect(err.message).toContain(key);
       }
@@ -71,6 +80,31 @@ describe('half an answer', () => {
         expect(err.errorCode).toBe('INVALID_RESPONSE');
         expect(err.message).toContain(key === 'pagination' ? 'pagination' : part);
       }
+    },
+  );
+
+  it.each([0, -1, '50'])('is an error: bulk with the page size %j', async (per_page) => {
+    const results = [{ ...entry('a1'), pagination: { per_page } }];
+    const { v2 } = clients(jsonResponse(200, { results }));
+    const err = await failure(v2.transactions.bulk({ account_ids: ['a1'] }));
+    expect(err).toBeInstanceOf(TransportError);
+    expect(err.message).toContain('per_page');
+  });
+
+  it.each(['text/html', 'text/plain', 'application/json'])(
+    'is told by the body, not by its media type: %s',
+    async (type) => {
+      const { v2, calls } = clients(
+        rawResponse(200, '<html>Sign in</html>', { 'content-type': type }),
+        rawResponse(200, JSON.stringify({ accounts: [], ...page }), { 'content-type': type }),
+      );
+      const err = await failure(v2.accounts.list());
+      expect(err).toBeInstanceOf(TransportError);
+      expect(err.errorCode).toBe('INVALID_RESPONSE');
+      expect(err.message).toContain('not valid JSON');
+      expect((await v2.accounts.list()).accounts).toEqual([]);
+      expect((await v2.accounts.list()).accounts).toEqual([]);
+      expect(calls).toHaveLength(2);
     },
   );
 
@@ -96,6 +130,31 @@ describe('a cached entry that is no whole answer', () => {
     const opts = { apiKey: 'k', fetch, cacheBackend };
     await new Transport(opts).request({ path: '/v2/accounts', cache: { ttl: 60 } });
     expect((await new V2Client(opts).accounts.list()).accounts).toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe('a cached entry', () => {
+  it('answers in the response type of the request', async () => {
+    const { fetch, calls } = makeFetchMock([jsonResponse(200, { n: 1 })]);
+    const t = new Transport({ apiKey: 'k', fetch });
+    const read = { path: '/v2/accounts', cache: { ttl: 60 } };
+    for (const _ of ['asked', 'cached']) {
+      expect((await t.request({ ...read, responseType: 'text' })).data).toBe('{"n":1}');
+    }
+    expect((await t.request(read)).data).toEqual({ n: 1 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('that cannot be read as asked is not used', async () => {
+    const { fetch, calls } = makeFetchMock([
+      rawResponse(200, '{"n":', JSON_TYPE),
+      jsonResponse(200, { n: 1 }),
+    ]);
+    const t = new Transport({ apiKey: 'k', fetch });
+    const read = { path: '/v2/accounts', cache: { ttl: 60 } };
+    await t.request({ ...read, responseType: 'text' });
+    expect((await t.request(read)).data).toEqual({ n: 1 });
     expect(calls).toHaveLength(2);
   });
 });
@@ -167,14 +226,14 @@ describe('Retry-After', () => {
     },
   );
 
-  it('of up to a minute is waited for in full', async () => {
+  it.each([60, 1.5, 0.9])('of up to a minute is waited for in full: %d', async (seconds) => {
     vi.useFakeTimers();
-    const { fetch, calls } = makeFetchMock([limited('60'), jsonResponse(200, { ok: 1 })]);
+    const { fetch, calls } = makeFetchMock([limited(`${seconds}`), jsonResponse(200, { ok: 1 })]);
     const t = new Transport({ apiKey: 'k', fetch });
     const outcome = t.request({ path: '/v2/accounts' });
-    await vi.advanceTimersByTimeAsync(59_000);
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 100);
     expect(calls).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(100);
     expect((await outcome).data).toEqual({ ok: 1 });
   });
 });

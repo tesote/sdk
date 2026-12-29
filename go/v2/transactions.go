@@ -302,6 +302,9 @@ type SearchOptions struct {
 // Q, AccountID or a filter; a page, StartDate and EndDate alone are not enough.
 // GET /v2/transactions/search.
 func (s *TransactionsService) Search(ctx context.Context, opts SearchOptions) (*tesote.SearchTransactionsResponse, error) {
+	if opts.Q != "" && opts.Filter.Q != "" && opts.Q != opts.Filter.Q {
+		return nil, &tesote.ConfigError{Field: "Q", Message: "is given twice, with different values"}
+	}
 	params := opts.Filter.params()
 	params.Text("q", opts.Q)
 	params.Text("tesote_account_id", opts.AccountID)

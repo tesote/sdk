@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Every option of every method reaches the wire under its name, and nothing else does. */
 class OptionsTest {
-    private static final String ANY_ANSWER = "{\"accounts\":[],\"transactions\":[],\"pagination\":{},\"sessions\":[],"
+    private static final String ANY_ANSWER = "{\"accounts\":[],\"transactions\":[],\"pagination\":{\"has_more\":false,\"total_count\":0,\"total_pages\":0},\"sessions\":[],"
             + "\"results\":[],\"added\":[],\"modified\":[],\"removed\":[],\"has_more\":false,\"sync_session_id\":\"s1\"}";
     // Second names of page and perPage, and what an export and a search refuse.
     private static final Set<String> PAIR = Set.of("limit", "offset", "includeRunningBalance");

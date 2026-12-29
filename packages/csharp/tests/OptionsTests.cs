@@ -13,7 +13,7 @@ namespace Tesote.Sdk.Tests;
 public sealed class OptionsTests
 {
     private const string AnyAnswer =
-        "{\"accounts\":[],\"transactions\":[],\"pagination\":{\"total_count\":0},\"sessions\":[],\"results\":[]," +
+        "{\"accounts\":[],\"transactions\":[],\"pagination\":{\"has_more\":false,\"total_count\":0,\"total_pages\":0},\"sessions\":[],\"results\":[]," +
         "\"added\":[],\"modified\":[],\"removed\":[],\"has_more\":false,\"sync_session_id\":\"s1\"}";
 
     // Second names of page and perPage, what the API does not read, and what an export and a search refuse.
@@ -90,7 +90,8 @@ public sealed class OptionsTests
         type = Nullable.GetUnderlyingType(type) ?? type;
         if (type == typeof(string))
         {
-            return Regex.Replace(name, "(?<!^)([A-Z])", "_$1").ToLowerInvariant();
+            // why: a search has its text as an argument and as a filter; both are q
+            return name == "query" ? "q" : Regex.Replace(name, "(?<!^)([A-Z])", "_$1").ToLowerInvariant();
         }
         if (type == typeof(IReadOnlyList<string>))
         {

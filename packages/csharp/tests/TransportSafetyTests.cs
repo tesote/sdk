@@ -1,6 +1,9 @@
 using Tesote.Sdk.Errors;
 using Tesote.Sdk.Internal;
+using Tesote.Sdk.V1;
+using Tesote.Sdk.V2;
 using Xunit;
+using TransactionsClient = Tesote.Sdk.V2.TransactionsClient;
 
 namespace Tesote.Sdk.Tests;
 
@@ -33,6 +36,62 @@ public sealed class TransportSafetyTests
             await Assert.ThrowsAnyAsync<TransportException>(() => t.RequestAsync(Post()));
             Assert.Single(api.Sent);
         }
+    }
+
+    [Theory]
+    [InlineData("HEAD", 2)]
+    [InlineData("head", 2)]
+    [InlineData("post", 1)]
+    [InlineData("PROPPATCH", 1)]
+    [InlineData("OPTIONS", 1)]
+    public async Task OnlyAReadIsSentAgainUnasked(string method, int times)
+    {
+        _api.Answer(string.Empty, 503).Answer(string.Empty);
+        using var t = new Transport(_api.Options());
+        var error = await Record.ExceptionAsync(() => t.RequestAsync(new RequestOptions { Method = method, Path = "/v2/accounts" }));
+        Assert.Equal(times == 1, error is ServiceUnavailableException);
+        Assert.Equal(times, _api.Sent.Count);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void NoAttemptAtAllIsRefused(int attempts)
+    {
+        Assert.Throws<ConfigException>(() => new RetryPolicy(attempts, TimeSpan.Zero, TimeSpan.Zero, true));
+        Assert.Throws<ConfigException>(() => RetryPolicy.Defaults with { MaxAttempts = attempts });
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task APageSizeBelowOneIsRefusedBeforeAnythingIsSent(int size)
+    {
+        using var v1 = new V1Client(_api.Options());
+        using var v2 = new V2Client(_api.Options());
+        var filters = new TransactionsClient.ListFilters { PerPage = size };
+        foreach (var call in new Func<Task>[]
+        {
+            () => v2.SyncSessions.ListAsync("a1", limit: size),
+            () => v2.Transactions.ListForAccountAsync("a1", filters),
+            () => v2.Transactions.SearchAsync("x", filters: filters),
+            () => v2.Transactions.SearchAsync("x", limit: size),
+            () => v2.Transactions.BulkAsync(["a1"], perPage: size),
+            () => v1.Accounts.ListAsync(perPage: size),
+        })
+        {
+            await Assert.ThrowsAsync<ConfigException>(call);
+        }
+        Assert.Empty(_api.Sent);
+    }
+
+    [Fact]
+    public async Task ASearchCannotHaveOneNameWithTwoValues()
+    {
+        using var client = new V2Client(_api.Options());
+        var filters = new TransactionsClient.ListFilters { Q = "b" };
+        await Assert.ThrowsAsync<ConfigException>(() => client.Transactions.SearchAsync("a", filters: filters));
+        Assert.Empty(_api.Sent);
     }
 
     [Fact]
