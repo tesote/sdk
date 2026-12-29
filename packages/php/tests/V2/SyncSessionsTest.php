@@ -15,25 +15,21 @@ final class SyncSessionsTest extends TestCaseBase
     public function testListForAccount(): void
     {
         $this->enqueueOk([
-            'sync_sessions' => [
+            'total' => 1,
+            'sessions' => [
                 [
                     'id' => 'ss-1',
                     'status' => 'completed',
                     'started_at' => '2026-04-28T10:00:00Z',
                     'completed_at' => '2026-04-28T10:00:30Z',
                     'transactions_synced' => 5,
-                    'accounts_count' => 1,
-                    'error' => null,
                     'performance' => [
-                        'total_duration' => 30.5,
-                        'complexity_score' => 1.0,
-                        'sync_speed_score' => 0.5,
+                        'total_duration' => 30,
+                        'complexity_score' => '1.0',
+                        'sync_speed_score' => '0.5',
                     ],
                 ],
             ],
-            'limit' => 50,
-            'offset' => 0,
-            'has_more' => false,
         ]);
         $client = new Client(['transport' => $this->makeTransport()]);
         $list = $client->syncSessions->listForAccount('acct-1', ['limit' => 50, 'status' => 'completed']);
@@ -41,7 +37,7 @@ final class SyncSessionsTest extends TestCaseBase
         self::assertInstanceOf(SyncSessionList::class, $list);
         self::assertCount(1, $list->syncSessions);
         self::assertNotNull($list->syncSessions[0]->performance);
-        self::assertSame(30.5, $list->syncSessions[0]->performance['total_duration']);
+        self::assertSame(30.0, $list->syncSessions[0]->performance['total_duration']);
         self::assertStringContainsString('limit=50&status=completed', $this->lastUrl());
     }
 

@@ -56,17 +56,6 @@ func atoiHeader(h http.Header, name string) (int, bool) {
 	return n, true
 }
 
-func parseRetryAfter(h http.Header) int {
-	v := h.Get("Retry-After")
-	if v == "" {
-		return 0
-	}
-	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-		return n
-	}
-	return 0
-}
-
 func isRetryableStatus(status int) bool {
 	switch status {
 	case http.StatusTooManyRequests,
@@ -85,9 +74,9 @@ func setAttempts(err error, n int) {
 	}
 }
 
-func classifyTransportError(err error, method string, summary RequestSummary, attempt int) error {
+func classifyTransportError(err error, op string, summary RequestSummary, attempt int) error {
 	base := &TransportError{
-		Op:             method,
+		Op:             op,
 		Message:        err.Error(),
 		RequestSummary: summary,
 		Attempts:       attempt,
@@ -110,17 +99,20 @@ func classifyTransportError(err error, method string, summary RequestSummary, at
 	return &NetworkError{TransportError: base}
 }
 
-func shouldRetryTransport(err error, method string, hasIdempotencyKey bool) bool {
-	var timeoutErr *TimeoutError
-	if errors.As(err, &timeoutErr) {
-		// why: read-timeout on a non-idempotent mutation may have succeeded server-side.
-		if _, mutating := mutatingMethods[method]; mutating && !hasIdempotencyKey {
-			return false
-		}
-		return true
+// shouldRetry reports whether the same request may go out again after err.
+// mayRepeat is false for a mutation that is not safe to send twice.
+func shouldRetry(err error, mayRepeat bool) bool {
+	// why: neither clears within a backoff -- a query too heavy for the server,
+	// and the per-account sync limit
+	if errors.Is(err, ErrQueryTimeout) || errors.Is(err, ErrSyncRateLimitExceeded) {
+		return false
 	}
-	var netErr *NetworkError
-	return errors.As(err, &netErr)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return isRetryableStatus(apiErr.HTTPStatus) && apiErr.RetryAfter <= maxRetryAfter &&
+			(mayRepeat || apiErr.HTTPStatus == http.StatusTooManyRequests)
+	}
+	return mayRepeat && (errors.Is(err, ErrTimeout) || errors.Is(err, ErrNetwork))
 }
 
 func readAll(r io.Reader) ([]byte, error) {

@@ -42,7 +42,7 @@ class V2AccountsClientTest {
     @Test
     void listSendsToV2Path() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"total\":0,\"accounts\":[],\"pagination\":{}}"));
+                .setBody("{\"total\":0,\"accounts\":[],\"pagination\":{\"has_more\":false,\"total_count\":0,\"total_pages\":0}}"));
 
         AccountsPage page = client.accounts().list();
         assertNotNull(page);
@@ -53,8 +53,8 @@ class V2AccountsClientTest {
     @Test
     void getDeserializesV2Account() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"id\":\"a1\",\"name\":\"v2 acct\","
-                        + "\"data\":{\"currency\":\"VES\",\"balance_cents\":\"1000\"}}"));
+                .setBody("{\"account\":{\"id\":\"a1\",\"name\":\"v2 acct\","
+                        + "\"data\":{\"currency\":\"VES\",\"balance_cents\":\"1000\"}}}"));
 
         Account a = client.accounts().get("a1");
         assertEquals("a1", a.id());

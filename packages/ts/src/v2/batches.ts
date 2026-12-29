@@ -7,6 +7,7 @@ import type {
 } from '../models/batch.js';
 import type { Beneficiary } from '../models/transaction_order.js';
 import type { Transport } from '../transport.js';
+import { endpointRemoved } from './removed.js';
 
 export interface BatchOrderInput {
   destination_payment_method_id?: string | null;
@@ -22,77 +23,44 @@ export interface BatchCreateInput {
   orders: BatchOrderInput[];
 }
 
+/** @deprecated The API no longer has these endpoints: every method raises EndpointRemovedError. */
 export class V2BatchesClient {
-  constructor(private readonly transport: Transport) {}
+  // biome-ignore lint/complexity/noUselessConstructor: part of the public signature.
+  constructor(_transport: Transport) {}
 
-  /** POST /v2/accounts/{id}/batches */
   async create(
-    accountId: string,
-    body: BatchCreateInput,
-    opts: { idempotencyKey?: string } = {},
+    _accountId: string,
+    _body: BatchCreateInput,
+    _opts?: { idempotencyKey?: string },
   ): Promise<BatchCreateResponse> {
-    const res = await this.transport.request<BatchCreateResponse>({
-      method: 'POST',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/batches`,
-      body,
-      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
-    });
-    return res.data;
+    throw endpointRemoved('batches.create');
   }
 
-  /** GET /v2/accounts/{id}/batches/{batch_id} */
-  async get(accountId: string, batchId: string): Promise<BatchSummary> {
-    const res = await this.transport.request<BatchSummary>({
-      method: 'GET',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/batches/${encodeURIComponent(batchId)}`,
-    });
-    return res.data;
+  async get(_accountId: string, _batchId: string): Promise<BatchSummary> {
+    throw endpointRemoved('batches.get');
   }
 
-  /** POST /v2/accounts/{id}/batches/{batch_id}/approve */
   async approve(
-    accountId: string,
-    batchId: string,
-    opts: { idempotencyKey?: string } = {},
+    _accountId: string,
+    _batchId: string,
+    _opts?: { idempotencyKey?: string },
   ): Promise<BatchApproveResponse> {
-    const res = await this.transport.request<BatchApproveResponse>({
-      method: 'POST',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/batches/${encodeURIComponent(batchId)}/approve`,
-      body: {},
-      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
-    });
-    return res.data;
+    throw endpointRemoved('batches.approve');
   }
 
-  /** POST /v2/accounts/{id}/batches/{batch_id}/submit */
   async submit(
-    accountId: string,
-    batchId: string,
-    opts: { token?: string | null; idempotencyKey?: string } = {},
+    _accountId: string,
+    _batchId: string,
+    _opts?: { token?: string | null; idempotencyKey?: string },
   ): Promise<BatchSubmitResponse> {
-    const body: Record<string, unknown> = {};
-    if (opts.token !== undefined) body.token = opts.token;
-    const res = await this.transport.request<BatchSubmitResponse>({
-      method: 'POST',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/batches/${encodeURIComponent(batchId)}/submit`,
-      body,
-      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
-    });
-    return res.data;
+    throw endpointRemoved('batches.submit');
   }
 
-  /** POST /v2/accounts/{id}/batches/{batch_id}/cancel */
   async cancel(
-    accountId: string,
-    batchId: string,
-    opts: { idempotencyKey?: string } = {},
+    _accountId: string,
+    _batchId: string,
+    _opts?: { idempotencyKey?: string },
   ): Promise<BatchCancelResponse> {
-    const res = await this.transport.request<BatchCancelResponse>({
-      method: 'POST',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/batches/${encodeURIComponent(batchId)}/cancel`,
-      body: {},
-      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
-    });
-    return res.data;
+    throw endpointRemoved('batches.cancel');
   }
 }

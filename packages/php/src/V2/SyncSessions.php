@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\V2;
 
+use Tesote\Sdk\Internal\Operations;
 use Tesote\Sdk\Models\SyncSession;
 use Tesote\Sdk\Models\SyncSessionList;
 use Tesote\Sdk\Transport;
@@ -24,20 +25,25 @@ final class SyncSessions
      */
     public function listForAccount(string $accountId, array $query = []): SyncSessionList
     {
-        $body = $this->transport->request(
-            'GET',
-            '/v2/accounts/' . rawurlencode($accountId) . '/sync_sessions',
-            $query,
-        ) ?? [];
-        return SyncSessionList::fromArray($body);
+        $body = Operations::call(
+            $this->transport,
+            'GET /v2/accounts/{account_id}/sync_sessions',
+            ids: [$accountId],
+            params: $query,
+        );
+        return SyncSessionList::fromArray(
+            $body,
+            limit: min($query['limit'] ?? SyncSessionList::DEFAULT_LIMIT, SyncSessionList::MAX_LIMIT),
+            offset: $query['offset'] ?? 0,
+        );
     }
 
     public function get(string $accountId, string $sessionId): SyncSession
     {
-        $body = $this->transport->request(
-            'GET',
-            '/v2/accounts/' . rawurlencode($accountId) . '/sync_sessions/' . rawurlencode($sessionId),
-        ) ?? [];
-        return SyncSession::fromArray($body);
+        return SyncSession::fromArray(Operations::call(
+            $this->transport,
+            'GET /v2/accounts/{account_id}/sync_sessions/{session_id}',
+            ids: [$accountId, $sessionId],
+        ));
     }
 }

@@ -62,8 +62,8 @@ class V1TransactionsClientTest {
     @Test
     void getTransactionByIdMaps() {
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"id\":\"t99\",\"status\":\"posted\","
-                        + "\"data\":{\"amount_cents\":1,\"currency\":\"VES\",\"description\":\"x\"}}"));
+                .setBody("{\"transaction\":{\"id\":\"t99\",\"status\":\"posted\","
+                        + "\"data\":{\"amount_cents\":1,\"currency\":\"VES\",\"description\":\"x\"}}}"));
 
         Transaction t = client.transactions().get("t99");
         assertEquals("t99", t.id());

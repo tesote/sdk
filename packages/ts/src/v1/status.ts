@@ -1,4 +1,5 @@
 import type { StatusResponse, WhoamiResponse } from '../models/status.js';
+import { call } from '../operations.js';
 import type { Transport } from '../transport.js';
 
 export class V1StatusClient {
@@ -6,19 +7,13 @@ export class V1StatusClient {
 
   /** GET /status — auth not required. */
   async status(): Promise<StatusResponse> {
-    const res = await this.transport.request<StatusResponse>({
-      method: 'GET',
-      path: '/status',
-    });
+    const res = await call<StatusResponse>(this.transport, 'GET /status');
     return res.data;
   }
 
   /** GET /whoami — auth required. */
   async whoami(): Promise<WhoamiResponse> {
-    const res = await this.transport.request<WhoamiResponse>({
-      method: 'GET',
-      path: '/whoami',
-    });
+    const res = await call<WhoamiResponse>(this.transport, 'GET /whoami');
     return res.data;
   }
 }

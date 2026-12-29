@@ -17,7 +17,7 @@ final class TransactionsTest extends TestCaseBase
 {
     public function testGet(): void
     {
-        $this->enqueueOk([
+        $this->enqueueOk(['transaction' => [
             'id' => 'txn-1',
             'status' => 'posted',
             'data' => [
@@ -30,7 +30,7 @@ final class TransactionsTest extends TestCaseBase
             'tesote_updated_at' => 't',
             'transaction_categories' => [],
             'counterparty' => null,
-        ]);
+        ]]);
         $client = new Client(['transport' => $this->makeTransport()]);
         $txn = $client->transactions->get('txn-1');
         self::assertInstanceOf(Transaction::class, $txn);
@@ -52,7 +52,7 @@ final class TransactionsTest extends TestCaseBase
             'added' => [], 'modified' => [], 'removed' => [], 'next_cursor' => null, 'has_more' => false,
         ]);
         $client = new Client(['transport' => $this->makeTransport()]);
-        $client->transactions->sync(['count' => 50, 'cursor' => null]);
+        $client->transactions->sync(['account_id' => 'a-1', 'count' => 50, 'cursor' => null]);
         self::assertSame('POST', $this->lastMethod());
         self::assertStringEndsWith('/v2/transactions/sync', $this->lastUrl());
         // why: SDK auto-generates an idempotency key for mutations even without an explicit caller value.
@@ -62,11 +62,12 @@ final class TransactionsTest extends TestCaseBase
     public function testBulkRespectsBody(): void
     {
         $this->enqueueOk([
-            'bulk_results' => [
+            'results' => [
                 [
                     'account_id' => 'a-1',
+                    'total' => 0,
                     'transactions' => [],
-                    'pagination' => ['has_more' => false, 'per_page' => 50, 'after_id' => null, 'before_id' => null],
+                    'pagination' => ['current_page' => 1, 'per_page' => 50, 'total_pages' => 0, 'total_count' => 0],
                 ],
             ],
         ]);
@@ -90,13 +91,15 @@ final class TransactionsTest extends TestCaseBase
 
     public function testSearchBuildsQuery(): void
     {
-        $this->enqueueOk(['transactions' => [], 'total' => 0]);
+        $this->enqueueOk(['transactions' => [], 'pagination' => [
+            'page' => 1, 'per_page' => 25, 'total_pages' => 0, 'total_count' => 0, 'total_capped' => false,
+        ]]);
         $client = new Client(['transport' => $this->makeTransport()]);
         $result = $client->transactions->search(['q' => 'coffee', 'limit' => 25]);
 
         self::assertInstanceOf(TransactionSearchResult::class, $result);
         self::assertStringContainsString('q=coffee', $this->lastUrl());
-        self::assertStringContainsString('limit=25', $this->lastUrl());
+        self::assertStringContainsString('per_page=25', $this->lastUrl());
     }
 
     public function testSearchMapsInvalidQuery(): void

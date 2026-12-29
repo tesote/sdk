@@ -90,7 +90,7 @@ describe('V1 transactions', () => {
   });
 
   it('get returns Transaction', async () => {
-    const { fetch, calls } = makeFetchMock([jsonResponse(200, txFixture('t1'))]);
+    const { fetch, calls } = makeFetchMock([jsonResponse(200, { transaction: txFixture('t1') })]);
     const c = new V1Client({ apiKey: 'k', fetch });
     const t = await c.transactions.get('t1');
     expect(t.id).toBe('t1');
@@ -119,7 +119,7 @@ describe('V2 transactions', () => {
   });
 
   it('get returns v1-shape transaction', async () => {
-    const { fetch, calls } = makeFetchMock([jsonResponse(200, txFixture('t9'))]);
+    const { fetch, calls } = makeFetchMock([jsonResponse(200, { transaction: txFixture('t9') })]);
     const c = new V2Client({ apiKey: 'k', fetch });
     const t = await c.transactions.get('t9');
     expect(t.id).toBe('t9');
@@ -200,11 +200,11 @@ describe('V2 transactions', () => {
     const c = new V2Client({ apiKey: 'k', fetch });
     await c.transactions.syncLegacy({ account_id: 'a1', count: 10 });
     expect(calls[0]?.url).toContain('/v2/transactions/sync');
-    expect(getBody(callAt(calls, 0))).toEqual({ account_id: 'a1', count: 10 });
+    expect(getBody(callAt(calls, 0))).toEqual({ tesote_account_id: 'a1', count: 10 });
   });
 
   it('bulk POSTs account_ids body', async () => {
-    const { fetch, calls } = makeFetchMock([jsonResponse(200, { bulk_results: [] })]);
+    const { fetch, calls } = makeFetchMock([jsonResponse(200, { results: [] })]);
     const c = new V2Client({ apiKey: 'k', fetch });
     await c.transactions.bulk({ account_ids: ['a1', 'a2'], per_page: 25 });
     expect(getBody(callAt(calls, 0))).toEqual({ account_ids: ['a1', 'a2'], per_page: 25 });
@@ -222,12 +222,17 @@ describe('V2 transactions', () => {
   });
 
   it('search query builds URL', async () => {
-    const { fetch, calls } = makeFetchMock([jsonResponse(200, { transactions: [], total: 0 })]);
+    const { fetch, calls } = makeFetchMock([
+      jsonResponse(200, {
+        transactions: [],
+        pagination: { page: 1, per_page: 50, total_pages: 0, total_count: 0, total_capped: false },
+      }),
+    ]);
     const c = new V2Client({ apiKey: 'k', fetch });
-    await c.transactions.search({ q: 'starbucks', limit: 50 });
+    await c.transactions.search({ q: 'starbucks', per_page: 50 });
     expect(calls[0]?.url).toContain('/v2/transactions/search');
     expect(calls[0]?.url).toContain('q=starbucks');
-    expect(calls[0]?.url).toContain('limit=50');
+    expect(calls[0]?.url).toContain('per_page=50');
   });
 
   it('listAllForAccount drives cursor pagination', async () => {

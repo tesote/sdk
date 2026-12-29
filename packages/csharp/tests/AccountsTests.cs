@@ -56,7 +56,7 @@ public sealed class AccountsTests : System.IDisposable
     {
         _server
             .Given(Request.Create().WithPath("/api/v2/accounts/acc_1").UsingGet())
-            .RespondWith(Response.Create().WithStatusCode(200).WithBody(AccountJson));
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("{\"account\":" + AccountJson + "}"));
 
         using var client = TestHelpers.NewV2(_server.Url + "/api");
         var account = await client.Accounts.GetAsync("acc_1");

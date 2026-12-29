@@ -36,8 +36,7 @@ class V2SyncSessionsClientTest {
     @Test
     void listAndPagination() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(200)
-                .setBody("{\"sync_sessions\":[{\"id\":\"ss1\",\"status\":\"completed\"}],"
-                        + "\"limit\":50,\"offset\":0,\"has_more\":false}"));
+                .setBody("{\"total\":1,\"sessions\":[{\"id\":\"ss1\",\"status\":\"completed\"}]}"));
 
         SyncSessionsPage page = client.syncSessions().list("a1",
                 new SyncSessionsClient.ListParams().limit(50).offset(0).status("completed"));

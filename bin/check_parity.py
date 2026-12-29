@@ -7,9 +7,13 @@ error class. Match strategy is intentionally coarse: we grep the source tree
 for identifiers and flag any that never appear. False positives are preferred
 over false negatives — the manifest is the source of truth.
 
+Then bin/contract.py compares, name by name, the operations, parameters, response
+fields and error classes of every SDK with the API description in spec/. A name the
+API does not have fails, and so does one the SDK leaves out.
+
 Exit codes:
   0  every language has everything
-  1  one or more languages are missing items
+  1  one or more languages are missing items, or have one the API does not
   2  bad invocation / spec parse failure
 
 Run from anywhere; paths resolve relative to the repo root (parent of bin/).
@@ -31,6 +35,7 @@ except ImportError:
     )
     sys.exit(2)
 
+from contract import Contract
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC = REPO_ROOT / "spec" / "parity.yaml"
@@ -44,6 +49,7 @@ class LanguageReport:
     name: str
     missing_methods: list[str] = field(default_factory=list)
     missing_errors: list[str] = field(default_factory=list)
+    contract: list[str] = field(default_factory=list)
     missing_dir: Path | None = None
 
     @property
@@ -52,6 +58,7 @@ class LanguageReport:
             self.missing_dir is None
             and not self.missing_methods
             and not self.missing_errors
+            and not self.contract
         )
 
 
@@ -95,7 +102,7 @@ def collect_source(lang_dir: Path, extensions: list[str]) -> str:
     return "\n".join(chunks)
 
 
-def check_language(lang_cfg: dict, manifest: dict) -> LanguageReport:
+def check_language(lang_cfg: dict, manifest: dict, contract: Contract) -> LanguageReport:
     name = lang_cfg["dir"]
     report = LanguageReport(name=name)
     lang_dir = OUTSIDE_PACKAGES.get(name, PACKAGES / name)
@@ -142,6 +149,7 @@ def check_language(lang_cfg: dict, manifest: dict) -> LanguageReport:
             if not re.search(rf"\b{re.escape(target)}\b", source):
                 report.missing_errors.append(err["code"])
 
+    report.contract = contract.problems(name)
     return report
 
 
@@ -159,9 +167,16 @@ def main() -> int:
     print(f"# repo:   {REPO_ROOT}")
     print()
 
-    any_failures = False
+    contract = Contract(REPO_ROOT, manifest["errors"], manifest["contract"])
+    stale = contract.stale_exceptions()
+    any_failures = bool(stale)
+    if stale:
+        print("## spec/parity.yaml: FAIL")
+        for item in stale:
+            print(f"    - {item}")
+        print()
     for lang_cfg in manifest["languages"]:
-        report = check_language(lang_cfg, manifest)
+        report = check_language(lang_cfg, manifest, contract)
         header = f"## {report.name}"
         if report.ok:
             print(f"{header}: OK")
@@ -180,14 +195,18 @@ def main() -> int:
             print(f"  missing error classes ({len(report.missing_errors)}):")
             for code in report.missing_errors:
                 print(f"    - {code}")
+        if report.contract:
+            print(f"  differs from the API description ({len(report.contract)}):")
+            for item in report.contract:
+                print(f"    - {item}")
         print()
 
     if any_failures:
         sys.stderr.write(
-            "parity check failed: at least one SDK is missing a method or error.\n"
-            "Update the SDK to expose the missing identifiers, OR (only if the\n"
-            "manifest is wrong) update spec/parity.yaml plus the matching\n"
-            "docs/architecture/{resources,errors}.md page in the same PR.\n"
+            "parity check failed: at least one SDK is missing a method or error, or\n"
+            "differs from the API description in spec/.\n"
+            "Update the SDK, OR (only if the manifest is wrong) update spec/parity.yaml\n"
+            "plus the matching docs/architecture/{resources,errors}.md page in the same PR.\n"
         )
         return 1
     print("parity check: all languages passed.")

@@ -2,14 +2,18 @@
 
 Owns: bearer injection, retries with exponential backoff + jitter, rate-limit
 header capture, idempotency-key auto-generation, request-id propagation into
-errors, opt-in TTL LRU cache, bearer redaction in logs and error summaries.
+errors, opt-in TTL LRU cache separate per API key, bearer redaction in logs and
+error summaries.
 
 Stdlib only -- ``urllib.request`` + ``json``. Zero runtime dependencies.
 """
 
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
+import math
 import socket
 import ssl
 import sys
@@ -18,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 
 from ._internals import (
     CacheBackend,
@@ -28,12 +32,16 @@ from ._internals import (
     RateLimitSnapshot,
     Response,
     RetryPolicy,
+    missing_key,
+    parse_seconds,
     redact_bearer,
 )
 from ._version import __version__
 from .errors import (
     ApiError,
     NetworkError,
+    QueryTimeoutError,
+    SyncRateLimitExceededError,
     TesoteError,
     TimeoutError,
     TlsError,
@@ -45,8 +53,12 @@ DEFAULT_BASE_URL = "https://equipo.tesote.com/api"
 DEFAULT_CONNECT_TIMEOUT = 5.0
 DEFAULT_READ_TIMEOUT = 30.0
 
-_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# The methods that change nothing on the server; any other is taken to change something.
+_READS = frozenset({"GET", "HEAD"})
 _RETRY_STATUS = frozenset({429, 502, 503, 504})
+# The longest wait, in seconds, that the API may ask for and the client sits out: a window of
+# its rate limit. After a longer one the error is raised at once, with ``retry_after``.
+_MAX_RETRY_AFTER = 60
 
 
 def _sleep(seconds: float) -> None:  # why: indirection makes tests deterministic
@@ -105,22 +117,44 @@ class Transport:
         idempotency_key: Optional[str] = None,
         cache_ttl: Optional[float] = None,
         extra_headers: Optional[Mapping[str, str]] = None,
+        retry_safe: Optional[bool] = None,
+        required_keys: Sequence[str] = (),
     ) -> Response:
         """Execute one logical request, including retries.
 
         Returns a parsed :class:`Response`. On a non-2xx that we do not retry
         (or retries exhausted), raises the typed :class:`ApiError` subclass.
+
+        ``retry_safe`` says that sending the request twice changes nothing on the
+        server. Only such a request is sent again after a timeout, a lost
+        connection, 502, 503 or 504. Default: true for a read (GET, HEAD), false for
+        the rest. ``idempotency_key`` is sent as a header, for tracing; the API does
+        not deduplicate by it, so it does not make a request safe to repeat.
+
+        ``cache_ttl`` works for a read only.
+
+        ``extra_headers`` replace the headers of the same name that the SDK sets.
+
+        ``required_keys`` are the keys the answer must have, and not as null. With them the
+        body has to be JSON, whatever media type the answer names. An answer without one
+        raises a :class:`TransportError` and is not cached. ``results[]`` is a list of
+        objects, ``account{}`` an object, ``per_page#`` a number of 1 or more, and
+        ``results[].account_id`` the key ``account_id`` of every entry of ``results``.
         """
         method_upper = method.upper()
+        is_read = method_upper in _READS
+        may_repeat = is_read if retry_safe is None else retry_safe
         full_url = self._build_url(path, query)
         headers = self._build_headers(method_upper, idempotency_key, extra_headers)
 
-        cache_key = self._cache_key(method_upper, full_url) if cache_ttl else None
+        cache_key: Optional[str] = None
+        if cache_ttl and is_read:
+            cache_key = self._cache_key(method_upper, full_url, headers)
         if cache_key and self._cache_backend is not None:
             cached = self._cache_backend.get(cache_key)
-            if cached is not None:
-                _, response = cached
-                return response
+            # why: an entry stored by a call that required fewer keys is no answer to this one
+            if cached is not None and missing_key(cached[1].json, required_keys) is None:
+                return cached[1]
 
         encoded_body = json.dumps(body).encode("utf-8") if body is not None else None
         request_summary = self._summarize_request(method_upper, path, query, body)
@@ -134,25 +168,29 @@ class Transport:
             except TesoteError as exc:
                 exc.attempts = attempt
                 last_error = exc
-                if not self._should_retry_error(exc, method_upper, idempotency_key):
+                if not self._should_retry_error(exc, may_repeat):
                     raise
                 _sleep(self._retry_policy.compute_delay(attempt))
                 continue
 
             self._capture_rate_limit(response.headers)
             if 200 <= response.status < 300:
+                self._require_whole_answer(response, required_keys, request_summary, attempt)
                 if cache_key and self._cache_backend is not None and cache_ttl:
                     expires_at = time.monotonic() + cache_ttl
                     self._cache_backend.set(cache_key, (expires_at, response))
                 return response
 
+            wait = self._retry_after(response)
             api_error = self._build_api_error(
-                response, request_summary=request_summary, attempts=attempt
+                response, wait, request_summary=request_summary, attempts=attempt
             )
             last_error = api_error
-            if response.status in _RETRY_STATUS and attempt < self._retry_policy.max_attempts:
-                retry_after = self._parse_retry_after(response.headers)
-                _sleep(self._retry_policy.compute_delay(attempt, retry_after))
+            if (
+                self._should_retry_status(api_error, may_repeat)
+                and attempt < self._retry_policy.max_attempts
+            ):
+                _sleep(self._retry_policy.compute_delay(attempt, wait))
                 continue
             raise api_error
 
@@ -185,17 +223,22 @@ class Transport:
             "Accept": "application/json",
             "User-Agent": self._user_agent,
         }
-        if method in _MUTATING_METHODS:
+        if method not in _READS:
             headers["Content-Type"] = "application/json"
             key = idempotency_key or str(uuid.uuid4())
             headers["Idempotency-Key"] = key
-        if extra:
-            headers.update(extra)
+        # why: header names have no case; a second spelling replaces the first
+        names = {name.lower(): name for name in headers}
+        for name, value in (extra or {}).items():
+            headers[names.setdefault(name.lower(), name)] = value
         return headers
 
     @staticmethod
-    def _cache_key(method: str, full_url: str) -> str:
-        return f"{method} {full_url}"
+    def _cache_key(method: str, full_url: str, headers: Mapping[str, str]) -> str:
+        # why: a cache backend can be shared by clients of different keys; the digest keeps
+        # their answers apart without storing a key
+        scope = hashlib.sha256(headers["Authorization"].encode("utf-8")).hexdigest()
+        return f"{method} {full_url} {scope}"
 
     def _summarize_request(
         self,
@@ -251,7 +294,12 @@ class Transport:
         except (ConnectionError, OSError) as exc:
             raise NetworkError(f"Network error: {exc}") from exc
 
-        return self._read_http_response(raw)
+        try:
+            return self._read_http_response(raw)
+        except socket.timeout as exc:
+            raise TimeoutError(f"No complete answer after {timeout}s") from exc
+        except (http.client.HTTPException, OSError) as exc:
+            raise NetworkError(f"The answer was cut short: {exc}") from exc
 
     def _read_http_response(self, raw: Any) -> Response:
         status = int(getattr(raw, "status", None) or raw.getcode())
@@ -309,6 +357,41 @@ class Transport:
         except json.JSONDecodeError:
             return None
 
+    @staticmethod
+    def _require_whole_answer(
+        response: Response,
+        required_keys: Sequence[str],
+        request_summary: Mapping[str, Any],
+        attempts: int,
+    ) -> None:
+        """A body that has to be JSON and is not, or lacks a required key, is no answer.
+
+        An empty model would hide it.
+        """
+        problem: Optional[str] = None
+        cause: Optional[Exception] = None
+        content_type = response.headers.get("Content-Type") or response.headers.get("content-type")
+        is_json = bool(required_keys) or "application/json" in (content_type or "")
+        if response.json is None and response.body and is_json:
+            try:
+                json.loads(response.body)
+            except json.JSONDecodeError as exc:
+                problem, cause = "with a body that is not valid JSON", exc
+        missing = missing_key(response.json, required_keys)
+        if problem is None and missing is not None:
+            method, path = request_summary["method"], request_summary["path"]
+            problem = f'to {method} {path} without a valid "{missing}"'
+        if problem is not None:
+            raise TransportError(
+                f"The API answered {response.status} {problem}",
+                error_code="INVALID_RESPONSE",
+                http_status=response.status,
+                request_id=response.request_id,
+                response_body=response.body,
+                request_summary=request_summary,
+                attempts=attempts,
+            ) from cause
+
     def _classify_url_error(self, exc: urllib.error.URLError) -> TransportError:
         reason = exc.reason
         if isinstance(reason, ssl.SSLError):
@@ -334,31 +417,33 @@ class Transport:
         )
 
     @staticmethod
-    def _parse_retry_after(headers: Mapping[str, str]) -> Optional[float]:
-        value = headers.get("Retry-After") or headers.get("retry-after")
-        if value is None:
-            return None
-        try:
-            return float(value)
-        except ValueError:
-            return None
+    def _should_retry_error(exc: TesoteError, may_repeat: bool) -> bool:
+        # why: the API may have acted on a request whose answer never came
+        return may_repeat and isinstance(exc, (TimeoutError, NetworkError))
 
     @staticmethod
-    def _should_retry_error(
-        exc: TesoteError, method: str, idempotency_key: Optional[str]
-    ) -> bool:
-        if isinstance(exc, TimeoutError):
-            # why: read-timeouts on non-idempotent calls may have succeeded server-side
-            if method in _MUTATING_METHODS and idempotency_key is None:
-                return False
-            return True
-        if isinstance(exc, NetworkError):
-            return True
-        return False
+    def _should_retry_status(exc: ApiError, may_repeat: bool) -> bool:
+        # why: neither clears within a backoff -- a query too heavy for the server, and the
+        # per-account sync limit
+        if isinstance(exc, (QueryTimeoutError, SyncRateLimitExceededError)):
+            return False
+        if (exc.retry_after or 0) > _MAX_RETRY_AFTER:
+            return False
+        # why: 429 refuses a request before acting on it; after 502/503/504 it may have acted
+        return exc.http_status in _RETRY_STATUS and (may_repeat or exc.http_status == 429)
+
+    @staticmethod
+    def _retry_after(response: Response) -> Optional[float]:
+        header = response.headers.get("Retry-After") or response.headers.get("retry-after")
+        wait = parse_seconds(header)
+        if wait is None and isinstance(response.json, dict):
+            wait = parse_seconds(response.json.get("retry_after"))
+        return wait
 
     def _build_api_error(
         self,
         response: Response,
+        wait: Optional[float],
         *,
         request_summary: Mapping[str, Any],
         attempts: int,
@@ -369,9 +454,6 @@ class Transport:
         error_code = envelope.get("error_code")
         error_id = envelope.get("error_id")
         message = envelope.get("error") or f"HTTP {response.status}"
-        retry_after = self._parse_retry_after(response.headers)
-        if retry_after is None and isinstance(envelope.get("retry_after"), (int, float)):
-            retry_after = float(envelope["retry_after"])
 
         cls = classify_api_error(error_code, response.status)
         return cls(
@@ -380,7 +462,7 @@ class Transport:
             http_status=response.status,
             request_id=response.request_id,
             error_id=error_id,
-            retry_after=int(retry_after) if retry_after is not None else None,
+            retry_after=None if wait is None else math.ceil(wait),
             response_body=response.body,
             request_summary=request_summary,
             attempts=attempts,

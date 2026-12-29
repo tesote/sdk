@@ -1,8 +1,8 @@
-"""v2 batches resource: create, show, approve, submit, cancel."""
+"""v2 batches resource. The API no longer has these endpoints: every method raises."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from ..models import (
     BatchApproveResult,
@@ -12,10 +12,11 @@ from ..models import (
     BatchSummary,
 )
 from ..transport import Transport
+from ._removed import endpoint_removed
 
 
 class BatchesResource:
-    """`/v2/accounts/{id}/batches`."""
+    """`/v2/accounts/{id}/batches`: the API no longer has it, every method raises."""
 
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
@@ -27,16 +28,7 @@ class BatchesResource:
         *,
         idempotency_key: Optional[str] = None,
     ) -> BatchCreateResult:
-        """POST /v2/accounts/{id}/batches. ``orders`` mirrors the spec's order body shape."""
-        body: Dict[str, Any] = {"orders": [dict(o) for o in orders]}
-        response = self._transport.request(
-            "POST",
-            f"/v2/accounts/{account_id}/batches",
-            body=body,
-            idempotency_key=idempotency_key,
-        )
-        payload: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return BatchCreateResult.from_dict(payload)
+        raise endpoint_removed("batches.create")
 
     def get(
         self,
@@ -45,13 +37,7 @@ class BatchesResource:
         *,
         cache_ttl: Optional[float] = None,
     ) -> BatchSummary:
-        response = self._transport.request(
-            "GET",
-            f"/v2/accounts/{account_id}/batches/{batch_id}",
-            cache_ttl=cache_ttl,
-        )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return BatchSummary.from_dict(body)
+        raise endpoint_removed("batches.get")
 
     def approve(
         self,
@@ -60,14 +46,7 @@ class BatchesResource:
         *,
         idempotency_key: Optional[str] = None,
     ) -> BatchApproveResult:
-        response = self._transport.request(
-            "POST",
-            f"/v2/accounts/{account_id}/batches/{batch_id}/approve",
-            body={},
-            idempotency_key=idempotency_key,
-        )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return BatchApproveResult.from_dict(body)
+        raise endpoint_removed("batches.approve")
 
     def submit(
         self,
@@ -77,17 +56,7 @@ class BatchesResource:
         token: Optional[str] = None,
         idempotency_key: Optional[str] = None,
     ) -> BatchSubmitResult:
-        body: Dict[str, Any] = {}
-        if token is not None:
-            body["token"] = token
-        response = self._transport.request(
-            "POST",
-            f"/v2/accounts/{account_id}/batches/{batch_id}/submit",
-            body=body,
-            idempotency_key=idempotency_key,
-        )
-        payload: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return BatchSubmitResult.from_dict(payload)
+        raise endpoint_removed("batches.submit")
 
     def cancel(
         self,
@@ -96,14 +65,7 @@ class BatchesResource:
         *,
         idempotency_key: Optional[str] = None,
     ) -> BatchCancelResult:
-        response = self._transport.request(
-            "POST",
-            f"/v2/accounts/{account_id}/batches/{batch_id}/cancel",
-            body={},
-            idempotency_key=idempotency_key,
-        )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return BatchCancelResult.from_dict(body)
+        raise endpoint_removed("batches.cancel")
 
 
 __all__ = ["BatchesResource"]

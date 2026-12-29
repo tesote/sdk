@@ -52,14 +52,15 @@ def test_list_returns_typed_account_list() -> None:
 
 
 def test_list_drops_none_query_params() -> None:
-    transport, opener = make_transport([ok_response({"total": 0, "accounts": []})])
+    page = {"accounts": [], "pagination": {"total_pages": 0}}
+    transport, opener = make_transport([ok_response(page)])
     AccountsResource(transport).list()
     # url has no query string at all
     assert "?" not in opener.calls[0]["url"]
 
 
 def test_get_returns_account_model() -> None:
-    transport, _ = make_transport([ok_response(_ACCOUNT)])
+    transport, _ = make_transport([ok_response({"account": _ACCOUNT})])
     account = AccountsResource(transport).get("acct_1")
     assert account.id == "acct_1"
     assert account.name == "Operating"

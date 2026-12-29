@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\Errors;
 
+use Tesote\Sdk\Internal\RetryAfter;
 use Throwable;
 
 /**
@@ -36,10 +37,10 @@ class ApiException extends TesoteException
         $errorId = is_string($envelope['error_id'] ?? null)
             ? (string) $envelope['error_id']
             : null;
-        $retryAfter = self::pickRetryAfter($envelope, $headers);
+        $seconds = RetryAfter::seconds($headers, $rawBody);
         $requestId = $headers['x-request-id'] ?? null;
 
-        $class = self::dispatch($errorCode);
+        $class = self::dispatch($errorCode, $status);
 
         return new $class(
             $message,
@@ -47,7 +48,7 @@ class ApiException extends TesoteException
             $status,
             $requestId,
             $errorId,
-            $retryAfter,
+            $seconds === null ? null : (int) ceil($seconds),
             $rawBody,
             $requestSummary,
             $attempts,
@@ -72,24 +73,9 @@ class ApiException extends TesoteException
     }
 
     /**
-     * @param array<string, mixed>  $envelope
-     * @param array<string, string> $headers
-     */
-    private static function pickRetryAfter(array $envelope, array $headers): ?int
-    {
-        if (isset($headers['retry-after']) && is_numeric($headers['retry-after'])) {
-            return (int) $headers['retry-after'];
-        }
-        if (isset($envelope['retry_after']) && is_numeric($envelope['retry_after'])) {
-            return (int) $envelope['retry_after'];
-        }
-        return null;
-    }
-
-    /**
      * @return class-string<self>
      */
-    private static function dispatch(string $errorCode): string
+    private static function dispatch(string $errorCode, int $status): string
     {
         return match ($errorCode) {
             'UNAUTHORIZED' => UnauthorizedException::class,
@@ -121,7 +107,12 @@ class ApiException extends TesoteException
             'BANK_SUBMISSION_ERROR' => BankSubmissionException::class,
             'BATCH_VALIDATION_ERROR' => BatchValidationException::class,
             'INTERNAL_ERROR' => InternalErrorException::class,
-            default => self::class,
+            'QUERY_TIMEOUT' => QueryTimeoutException::class,
+            'INVALID_STATUS' => InvalidStatusException::class,
+            'FORBIDDEN_ACCOUNT_SCOPE' => ForbiddenAccountScopeException::class,
+            'FORBIDDEN_ACTION_SCOPE' => ForbiddenActionScopeException::class,
+            'ACCOUNT_NOT_SYNCABLE' => AccountNotSyncableException::class,
+            default => $status === 503 ? ServiceUnavailableException::class : self::class,
         };
     }
 }

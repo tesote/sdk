@@ -17,9 +17,6 @@ from tesote_sdk.errors import (
     NetworkError,
     UnprocessableContentError,
 )
-from tesote_sdk.errors import (
-    TimeoutError as SdkTimeoutError,
-)
 from tesote_sdk.transport import (
     DEFAULT_BASE_URL,
     InMemoryLRUCache,
@@ -203,16 +200,6 @@ def test_network_error_retries_then_raises() -> None:
     response = t.request("GET", "/v3/accounts")
     assert response.status == 200
     assert len(opener.calls) == 3
-
-
-def test_post_without_idempotency_does_not_retry_on_timeout() -> None:
-    # why: rule from transport.md -- timeout on non-idempotent POST without an
-    # idempotency key may have succeeded server-side, so we must surface, not retry.
-    from tesote_sdk.transport import Transport as _T
-
-    assert _T._should_retry_error(SdkTimeoutError("t"), "POST", None) is False
-    assert _T._should_retry_error(SdkTimeoutError("t"), "POST", "key-1") is True
-    assert _T._should_retry_error(SdkTimeoutError("t"), "GET", None) is True
 
 
 def test_get_timeout_does_retry() -> None:

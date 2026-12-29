@@ -1,9 +1,8 @@
 package com.tesote.sdk.v1;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.tesote.sdk.Transport;
-import com.tesote.sdk.internal.Json;
-import com.tesote.sdk.internal.QueryParams;
+import com.tesote.sdk.internal.Operation;
+import com.tesote.sdk.internal.Params;
 import com.tesote.sdk.models.Transaction;
 import com.tesote.sdk.models.TransactionsPage;
 
@@ -24,22 +23,25 @@ public final class TransactionsClient {
         return listForAccount(accountId, new ListParams());
     }
 
+    /**
+     * One page. To read every page, follow {@code pagination().afterId()} with
+     * {@code transactionsAfterId} while {@code hasMore()}. With only
+     * {@code transactionsBeforeId} a page goes backwards, newest first: follow
+     * {@code beforeId()}.
+     */
     public TransactionsPage listForAccount(String accountId, ListParams params) {
         Objects.requireNonNull(accountId, "accountId");
         Objects.requireNonNull(params, "params");
-        Transport.Options opts = Transport.Options.get(
-                "/v1/accounts/" + AccountsClient.encode(accountId) + "/transactions")
-                .query(params.toQuery());
-        JsonNode node = transport.request(opts);
-        return Json.treeToValue(node, TransactionsPage.class);
+        return Operation.of("GET /v1/accounts/{account_id}/transactions", accountId)
+                .with(params.toParams())
+                .read(transport, TransactionsPage.class);
     }
 
     public Transaction get(String id) {
         Objects.requireNonNull(id, "id");
-        Transport.Options opts = Transport.Options.get(
-                "/v1/transactions/" + AccountsClient.encode(id))
-                .cacheTtl(GET_CACHE);
-        return Json.treeToValue(transport.request(opts), Transaction.class);
+        return Operation.of("GET /v1/transactions/{transaction_id}", id)
+                .cacheTtl(GET_CACHE)
+                .readFrom(transport, "transaction", Transaction.class);
     }
 
     /** Cursor + date filter parameters for {@link #listForAccount(String, ListParams)}. */
@@ -60,16 +62,15 @@ public final class TransactionsClient {
         public ListParams transactionsAfterId(String v) { this.transactionsAfterId = v; return this; }
         public ListParams transactionsBeforeId(String v) { this.transactionsBeforeId = v; return this; }
 
-        java.util.Map<String, String> toQuery() {
-            return QueryParams.of()
+        Params toParams() {
+            return Params.of()
                     .put("start_date", startDate)
                     .put("end_date", endDate)
                     .put("scope", scope)
                     .put("page", page)
                     .put("per_page", perPage)
                     .put("transactions_after_id", transactionsAfterId)
-                    .put("transactions_before_id", transactionsBeforeId)
-                    .build();
+                    .put("transactions_before_id", transactionsBeforeId);
         }
     }
 }

@@ -28,7 +28,7 @@ Per-language env-var read:
 Same pattern as the API key — explicit arg overrides env, env overrides default.
 
 ```ts
-new V2Client({ apiKey: '...', baseUrl: 'https://equipo-staging.tesote.com/api' })  // explicit
+new V2Client({ apiKey: '...', baseUrl: 'https://demo.tesote.com/api' })  // explicit
 new V2Client()  // baseUrl from TESOTE_SDK_API_URL, then default https://equipo.tesote.com/api
 ```
 

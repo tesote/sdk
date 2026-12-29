@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\V2;
 
+use Tesote\Sdk\Errors\EndpointRemovedException;
 use Tesote\Sdk\Models\PaymentMethod;
 use Tesote\Sdk\Models\PaymentMethodList;
 use Tesote\Sdk\Transport;
 
-/** v2 payment methods: CRUD. */
+/**
+ * The API no longer has these endpoints. Every method throws EndpointRemovedException.
+ *
+ * @deprecated
+ */
 final class PaymentMethods
 {
-    public function __construct(private readonly Transport $transport)
+    // @phpstan-ignore constructor.unusedParameter (the signature stays as it was)
+    public function __construct(Transport $transport)
     {
     }
 
@@ -27,14 +33,12 @@ final class PaymentMethods
      */
     public function list(array $query = []): PaymentMethodList
     {
-        $body = $this->transport->request('GET', '/v2/payment_methods', $query) ?? [];
-        return PaymentMethodList::fromArray($body);
+        throw new EndpointRemovedException('paymentMethods->list');
     }
 
     public function get(string $id): PaymentMethod
     {
-        $body = $this->transport->request('GET', '/v2/payment_methods/' . rawurlencode($id)) ?? [];
-        return PaymentMethod::fromArray($body);
+        throw new EndpointRemovedException('paymentMethods->get');
     }
 
     /**
@@ -49,14 +53,7 @@ final class PaymentMethods
      */
     public function create(array $paymentMethod, ?string $idempotencyKey = null): PaymentMethod
     {
-        $body = $this->transport->request(
-            'POST',
-            '/v2/payment_methods',
-            null,
-            ['payment_method' => $paymentMethod],
-            ['idempotencyKey' => $idempotencyKey],
-        ) ?? [];
-        return PaymentMethod::fromArray($body);
+        throw new EndpointRemovedException('paymentMethods->create');
     }
 
     /**
@@ -64,24 +61,11 @@ final class PaymentMethods
      */
     public function update(string $id, array $changes, ?string $idempotencyKey = null): PaymentMethod
     {
-        $body = $this->transport->request(
-            'PATCH',
-            '/v2/payment_methods/' . rawurlencode($id),
-            null,
-            ['payment_method' => $changes],
-            ['idempotencyKey' => $idempotencyKey],
-        ) ?? [];
-        return PaymentMethod::fromArray($body);
+        throw new EndpointRemovedException('paymentMethods->update');
     }
 
     public function delete(string $id, ?string $idempotencyKey = null): void
     {
-        $this->transport->request(
-            'DELETE',
-            '/v2/payment_methods/' . rawurlencode($id),
-            null,
-            null,
-            ['idempotencyKey' => $idempotencyKey],
-        );
+        throw new EndpointRemovedException('paymentMethods->delete');
     }
 }

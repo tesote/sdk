@@ -5,6 +5,7 @@ import type {
   TransactionOrderStatus,
 } from '../models/transaction_order.js';
 import type { Transport } from '../transport.js';
+import { endpointRemoved } from './removed.js';
 
 export interface TransactionOrderListParams {
   limit?: number;
@@ -33,89 +34,51 @@ export interface TransactionOrderSubmitOptions {
   idempotencyKey?: string;
 }
 
+/** @deprecated The API no longer has these endpoints: every method raises EndpointRemovedError. */
 export class V2TransactionOrdersClient {
-  constructor(private readonly transport: Transport) {}
+  // biome-ignore lint/complexity/noUselessConstructor: part of the public signature.
+  constructor(_transport: Transport) {}
 
-  /** GET /v2/accounts/{id}/transaction_orders */
   async list(
-    accountId: string,
-    params: TransactionOrderListParams = {},
+    _accountId: string,
+    _params?: TransactionOrderListParams,
   ): Promise<TransactionOrderListResponse> {
-    const res = await this.transport.request<TransactionOrderListResponse>({
-      method: 'GET',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/transaction_orders`,
-      query: { ...params },
-    });
-    return res.data;
+    throw endpointRemoved('transactionOrders.list');
   }
 
+  // biome-ignore lint/correctness/useYield: it raises on the first step, as the call for a page does.
   async *listAll(
-    accountId: string,
-    params: TransactionOrderListParams = {},
+    _accountId: string,
+    _params?: TransactionOrderListParams,
   ): AsyncGenerator<TransactionOrder, void, void> {
-    let offset = params.offset ?? 0;
-    const limit = params.limit ?? 50;
-    while (true) {
-      const page = await this.list(accountId, { ...params, limit, offset });
-      for (const order of page.items) yield order;
-      if (!page.has_more) return;
-      offset += page.items.length;
-    }
+    throw endpointRemoved('transactionOrders.listAll');
   }
 
-  /** GET /v2/accounts/{id}/transaction_orders/{order_id} */
-  async get(accountId: string, orderId: string): Promise<TransactionOrder> {
-    const res = await this.transport.request<TransactionOrder>({
-      method: 'GET',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/transaction_orders/${encodeURIComponent(orderId)}`,
-    });
-    return res.data;
+  async get(_accountId: string, _orderId: string): Promise<TransactionOrder> {
+    throw endpointRemoved('transactionOrders.get');
   }
 
-  /** POST /v2/accounts/{id}/transaction_orders */
   async create(
-    accountId: string,
-    body: TransactionOrderCreateInput,
-    opts: { idempotencyKey?: string } = {},
+    _accountId: string,
+    _body: TransactionOrderCreateInput,
+    _opts?: { idempotencyKey?: string },
   ): Promise<TransactionOrder> {
-    const res = await this.transport.request<TransactionOrder>({
-      method: 'POST',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/transaction_orders`,
-      body: { transaction_order: body },
-      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
-    });
-    return res.data;
+    throw endpointRemoved('transactionOrders.create');
   }
 
-  /** POST /v2/accounts/{id}/transaction_orders/{order_id}/submit */
   async submit(
-    accountId: string,
-    orderId: string,
-    opts: TransactionOrderSubmitOptions = {},
+    _accountId: string,
+    _orderId: string,
+    _opts?: TransactionOrderSubmitOptions,
   ): Promise<TransactionOrder> {
-    const body: Record<string, unknown> = {};
-    if (opts.token !== undefined) body.token = opts.token;
-    const res = await this.transport.request<TransactionOrder>({
-      method: 'POST',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/transaction_orders/${encodeURIComponent(orderId)}/submit`,
-      body,
-      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
-    });
-    return res.data;
+    throw endpointRemoved('transactionOrders.submit');
   }
 
-  /** POST /v2/accounts/{id}/transaction_orders/{order_id}/cancel */
   async cancel(
-    accountId: string,
-    orderId: string,
-    opts: { idempotencyKey?: string } = {},
+    _accountId: string,
+    _orderId: string,
+    _opts?: { idempotencyKey?: string },
   ): Promise<TransactionOrder> {
-    const res = await this.transport.request<TransactionOrder>({
-      method: 'POST',
-      path: `/v2/accounts/${encodeURIComponent(accountId)}/transaction_orders/${encodeURIComponent(orderId)}/cancel`,
-      body: {},
-      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
-    });
-    return res.data;
+    throw endpointRemoved('transactionOrders.cancel');
   }
 }

@@ -44,13 +44,18 @@ TesoteError                       (base; catch-all only as last resort)
 │   ├── MutationDuringPaginationError      (409, MUTATION_CONFLICT)
 │   ├── UnprocessableContentError          (422, UNPROCESSABLE_CONTENT)
 │   ├── InvalidDateRangeError              (422, INVALID_DATE_RANGE)
+│   ├── AccountNotSyncableError            (422, ACCOUNT_NOT_SYNCABLE; an UnprocessableContentError)
+│   ├── InvalidStatusError                 (400, INVALID_STATUS)
+│   ├── ForbiddenAccountScopeError         (403, FORBIDDEN_ACCOUNT_SCOPE)
+│   ├── ForbiddenActionScopeError          (403, FORBIDDEN_ACTION_SCOPE)
 │   ├── RateLimitExceededError             (429, RATE_LIMIT_EXCEEDED)
 │   └── ServiceUnavailableError            (503, pause mode)
-├── TransportError               (no usable HTTP response)
+│       └── QueryTimeoutError              (503, QUERY_TIMEOUT; not retried)
+├── TransportError               (no usable HTTP response, or INVALID_RESPONSE: a 2xx that cannot be read)
 │   ├── NetworkError             (DNS, connection refused, reset)
 │   ├── TimeoutError             (connect or read timeout)
 │   └── TlsError                 (certificate / handshake failures)
-├── ConfigError                  (bad SDK config; raised at construction)
+├── ConfigError                  (bad SDK config or a bad argument; raised before anything is sent)
 └── EndpointRemovedError         (calling a method whose upstream endpoint is gone in this version)
 ```
 
@@ -63,9 +68,16 @@ TesoteError                       (base; catch-all only as last resort)
 | Ruby       | `TesoteSdk::RateLimitExceededError < TesoteSdk::Error` |
 | Java       | `RateLimitExceededException extends TesoteException` |
 | PHP        | `RateLimitExceededException extends TesoteException` |
+| C#         | `RateLimitExceededException : TesoteException` |
 | Go         | sentinel + typed: `ErrRateLimitExceeded` and `*RateLimitExceededError` implementing `error`; use `errors.As` |
 
 Class names mirror so docs and stack traces stay searchable.
+
+An error class that a new code gets is a subclass of the one the code raised before, so a handler that is already there goes on catching it. In Python `ForbiddenAccountScopeError` and `ForbiddenActionScopeError` are `WorkspaceSuspendedError`s for that reason; the other SDKs raised the general `ApiError` for them.
+
+Go has no subclasses. `*QueryTimeoutError` and `*AccountNotSyncableError` are types of their own that wrap the parent above: `errors.Is` finds them under both sentinels (`ErrServiceUnavailable`, `ErrUnprocessableContent`), `errors.As` under both types and `*APIError`. In Go a 2xx that cannot be read is an `*APIError` with the code `DECODE_ERROR`.
+
+`spec/error_codes.txt` has every code the API sends; `bin/check_parity.py` fails when the dispatcher of an SDK has no entry for one, or gives it another class.
 
 ## "Good error" in practice
 

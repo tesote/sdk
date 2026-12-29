@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
-
+from .._operations import call
 from ..models import StatusResponse, WhoAmI
 from ..transport import Transport
 
@@ -16,14 +15,12 @@ class StatusResource:
 
     def status(self) -> StatusResponse:
         """GET /status. Always succeeds."""
-        response = self._transport.request("GET", "/status")
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
+        body = call(self._transport, "GET /status")
         return StatusResponse.from_dict(body)
 
     def whoami(self) -> WhoAmI:
         """GET /whoami. Requires auth."""
-        response = self._transport.request("GET", "/whoami")
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
+        body = call(self._transport, "GET /whoami")
         return WhoAmI.from_dict(body)
 
 

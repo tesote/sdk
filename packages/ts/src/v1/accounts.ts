@@ -1,4 +1,5 @@
 import type { Account, AccountListResponse, PageBasedPagination } from '../models/account.js';
+import { call } from '../operations.js';
 import type { Transport } from '../transport.js';
 
 export type { Account, AccountListResponse, PageBasedPagination };
@@ -14,11 +15,9 @@ export class V1AccountsClient {
   constructor(private readonly transport: Transport) {}
 
   async list(params: AccountListParams = {}): Promise<AccountListResponse> {
-    const res = await this.transport.request<AccountListResponse>({
-      method: 'GET',
-      path: '/v1/accounts',
-      query: { ...params },
-      cache: { ttl: 60 },
+    const res = await call<AccountListResponse>(this.transport, 'GET /v1/accounts', {
+      params,
+      cacheTtl: 60,
     });
     return res.data;
   }
@@ -32,17 +31,16 @@ export class V1AccountsClient {
     while (true) {
       const res = await this.list({ ...params, page, per_page: perPage });
       for (const account of res.accounts) yield account;
-      if (page >= res.pagination.total_pages) return;
+      if (res.accounts.length === 0 || page >= res.pagination.total_pages) return;
       page += 1;
     }
   }
 
   async get(id: string): Promise<Account> {
-    const res = await this.transport.request<Account>({
-      method: 'GET',
-      path: `/v1/accounts/${encodeURIComponent(id)}`,
-      cache: { ttl: 300 },
+    const res = await call<{ account: Account }>(this.transport, 'GET /v1/accounts/{accountId}', {
+      ids: [id],
+      cacheTtl: 300,
     });
-    return res.data;
+    return res.data.account;
   }
 }

@@ -49,6 +49,10 @@ type CursorPagination struct {
 	PerPage  int    `json:"per_page"`
 	AfterID  string `json:"after_id"`
 	BeforeID string `json:"before_id"`
+	// A bulk answer pages by number: it has these three in place of the ids.
+	CurrentPage int `json:"current_page,omitempty"`
+	TotalPages  int `json:"total_pages,omitempty"`
+	TotalCount  int `json:"total_count,omitempty"`
 }
 
 // AccountListResponse is the wire shape for GET /accounts.
@@ -80,6 +84,8 @@ type TransactionData struct {
 	Note                *string `json:"note"`
 	ExternalServiceID   *string `json:"external_service_id"`
 	RunningBalanceCents *int64  `json:"running_balance_cents,omitempty"`
+	// Description2 is a second description, from the banks that give one.
+	Description2 *string `json:"description_2"`
 }
 
 // TransactionCategory tags a transaction with a category.
@@ -93,13 +99,29 @@ type TransactionCategory struct {
 // Counterparty is the embedded counterparty reference on a transaction.
 type Counterparty struct {
 	Name string `json:"name"`
+	// ExternalIdentifier is your own identifier of the counterparty.
+	ExternalIdentifier *string `json:"external_identifier"`
+	Email              *string `json:"email"`
 }
 
 // TransactionListResponse is the wire shape for GET .../transactions.
 type TransactionListResponse struct {
-	Total        int              `json:"total"`
+	Total int `json:"total"`
+	// TotalCapped (v2 only) is true when the count stopped at the API's cap: there
+	// are at least Total transactions.
+	TotalCapped  bool             `json:"total_capped"`
 	Transactions []Transaction    `json:"transactions"`
 	Pagination   CursorPagination `json:"pagination"`
+}
+
+// SyncIntercompanyTransfer is the intercompany transfer a movement is one side of.
+type SyncIntercompanyTransfer struct {
+	ID                       string  `json:"id"`
+	Status                   string  `json:"status"`
+	Direction                string  `json:"direction"`
+	CounterpartTransactionID *string `json:"counterpart_transaction_id"`
+	CounterpartLabel         *string `json:"counterpart_label"`
+	CounterpartBankName      *string `json:"counterpart_bank_name"`
 }
 
 // SyncTransaction is the flattened, Plaid-compatible v2 sync entry.
@@ -116,6 +138,9 @@ type SyncTransaction struct {
 	Pending                bool     `json:"pending"`
 	Category               []string `json:"category"`
 	RunningBalanceCents    *int64   `json:"running_balance_cents,omitempty"`
+	// Description2 is a second description, from the banks that give one.
+	Description2         *string                   `json:"description_2,omitempty"`
+	IntercompanyTransfer *SyncIntercompanyTransfer `json:"intercompany_transfer,omitempty"`
 }
 
 // RemovedTransaction is the entry shape in the sync response's "removed" array.
@@ -131,6 +156,10 @@ type TransactionSyncResponse struct {
 	Removed    []RemovedTransaction `json:"removed"`
 	NextCursor *string              `json:"next_cursor"`
 	HasMore    bool                 `json:"has_more"`
+	// CursorUsed is the position this page was read from. CursorResolvedFrom is how
+	// the API found it: explicit, stored, window_anchor or beginning.
+	CursorUsed         *string `json:"cursor_used"`
+	CursorResolvedFrom string  `json:"cursor_resolved_from"`
 }
 
 // TransactionOrder is the v2 transaction order resource.
@@ -249,7 +278,8 @@ type PaymentMethodListResponse struct {
 	Offset  int             `json:"offset"`
 }
 
-// SyncSession is the v2 sync session resource.
+// SyncSession is the v2 sync session resource. AccountsCount is only sent for a
+// single session; it is 0 in a list.
 type SyncSession struct {
 	ID                 string            `json:"id"`
 	Status             string            `json:"status"`
@@ -267,19 +297,63 @@ type SyncSessionError struct {
 	Message string `json:"message"`
 }
 
-// SyncPerformance contains optional performance metrics.
+// SyncPerformance contains the performance metrics, each nil until it is measured.
 type SyncPerformance struct {
-	TotalDuration   float64 `json:"total_duration"`
-	ComplexityScore float64 `json:"complexity_score"`
-	SyncSpeedScore  float64 `json:"sync_speed_score"`
+	TotalDuration   *float64 `json:"total_duration"`
+	ComplexityScore *float64 `json:"complexity_score"`
+	SyncSpeedScore  *float64 `json:"sync_speed_score"`
 }
 
-// SyncSessionListResponse wraps GET /v2/accounts/{id}/sync_sessions.
+// UnmarshalJSON reads the scores, which the API sends as text.
+func (p *SyncPerformance) UnmarshalJSON(data []byte) error {
+	// why: json.Number reads a number and a number in quotes
+	var wire map[string]*json.Number
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	for key, field := range map[string]**float64{
+		"total_duration":   &p.TotalDuration,
+		"complexity_score": &p.ComplexityScore,
+		"sync_speed_score": &p.SyncSpeedScore,
+	} {
+		*field = nil
+		if number := wire[key]; number != nil {
+			value, err := number.Float64()
+			if err != nil {
+				return err
+			}
+			*field = &value
+		}
+	}
+	return nil
+}
+
+// SyncSessionListResponse wraps GET /v2/accounts/{id}/sync_sessions. The API
+// sends the sessions and their number; the rest comes from the request.
 type SyncSessionListResponse struct {
-	SyncSessions []SyncSession `json:"sync_sessions"`
-	Limit        int           `json:"limit"`
-	Offset       int           `json:"offset"`
-	HasMore      bool          `json:"has_more"`
+	SyncSessions []SyncSession `json:"sessions"`
+	// Total is how many sessions this page has.
+	Total  int `json:"total"`
+	Limit  int `json:"limit"`
+	Offset int `json:"offset"`
+	// HasMore is true when the page is full, so the next one can be empty.
+	HasMore bool `json:"has_more"`
+}
+
+// UnmarshalJSON also reads sync_sessions, the name of sessions in earlier versions.
+func (r *SyncSessionListResponse) UnmarshalJSON(data []byte) error {
+	type plain SyncSessionListResponse
+	read := struct {
+		*plain
+		Earlier []SyncSession `json:"sync_sessions"`
+	}{plain: (*plain)(r)}
+	if err := json.Unmarshal(data, &read); err != nil {
+		return err
+	}
+	if read.Earlier != nil {
+		r.SyncSessions = read.Earlier
+	}
+	return nil
 }
 
 // AccountSyncResponse is the 202 response from POST /v2/accounts/{id}/sync.
@@ -288,24 +362,65 @@ type AccountSyncResponse struct {
 	SyncSessionID string `json:"sync_session_id"`
 	Status        string `json:"status"`
 	StartedAt     string `json:"started_at"`
+	// BalanceSync is nil when the balance comes with the movements.
+	BalanceSync *BalanceSync `json:"balance_sync"`
 }
 
-// BulkResultEntry is one account's slice of the bulk transactions response.
+// BalanceSync is the separate sync of an account's balance.
+type BalanceSync struct {
+	// Status is started, in_progress or unavailable.
+	Status string `json:"status"`
+}
+
+// BulkResultEntry is one account's slice of the bulk transactions response. It
+// pages by number: Pagination has no ids, and HasMore is true when the page is
+// full, so the last one can be empty.
 type BulkResultEntry struct {
-	AccountID    string           `json:"account_id"`
+	AccountID string `json:"account_id"`
+	// Total counts this page, Pagination.TotalCount all of the account's transactions.
+	Total        int              `json:"total"`
 	Transactions []Transaction    `json:"transactions"`
 	Pagination   CursorPagination `json:"pagination"`
 }
 
 // BulkTransactionsResponse wraps POST /v2/transactions/bulk.
 type BulkTransactionsResponse struct {
-	BulkResults []BulkResultEntry `json:"bulk_results"`
+	BulkResults []BulkResultEntry `json:"results"`
+}
+
+// UnmarshalJSON also reads bulk_results, the name of results in earlier versions.
+func (r *BulkTransactionsResponse) UnmarshalJSON(data []byte) error {
+	type plain BulkTransactionsResponse
+	read := struct {
+		*plain
+		Earlier []BulkResultEntry `json:"bulk_results"`
+	}{plain: (*plain)(r)}
+	if err := json.Unmarshal(data, &read); err != nil {
+		return err
+	}
+	if read.Earlier != nil {
+		r.BulkResults = read.Earlier
+	}
+	return nil
 }
 
 // SearchTransactionsResponse wraps GET /v2/transactions/search.
 type SearchTransactionsResponse struct {
-	Transactions []Transaction `json:"transactions"`
-	Total        int           `json:"total"`
+	Transactions []Transaction    `json:"transactions"`
+	Pagination   SearchPagination `json:"pagination"`
+	// Total is the same number as Pagination.TotalCount.
+	Total int `json:"total"`
+}
+
+// SearchPagination is the pagination block of a search.
+type SearchPagination struct {
+	Page       int `json:"page"`
+	PerPage    int `json:"per_page"`
+	TotalPages int `json:"total_pages"`
+	TotalCount int `json:"total_count"`
+	// TotalCapped is true when the count stopped at the API's cap: there are at
+	// least TotalCount matches.
+	TotalCapped bool `json:"total_capped"`
 }
 
 // BatchSummary is the response for GET /v2/accounts/{id}/batches/{batch_id}.

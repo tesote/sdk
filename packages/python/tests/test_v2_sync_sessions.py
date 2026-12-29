@@ -30,10 +30,8 @@ def test_list_returns_paginated_sessions() -> None:
         [
             ok_response(
                 {
-                    "sync_sessions": [_session("ss_1"), _session("ss_2", "failed")],
-                    "limit": 50,
-                    "offset": 0,
-                    "has_more": False,
+                    "total": 2,
+                    "sessions": [_session("ss_1"), _session("ss_2", "failed")],
                 }
             )
         ]
@@ -47,18 +45,14 @@ def test_list_returns_paginated_sessions() -> None:
 def test_iter_follows_offset_pagination() -> None:
     p1 = ok_response(
         {
-            "sync_sessions": [_session("ss_1"), _session("ss_2")],
-            "limit": 2,
-            "offset": 0,
-            "has_more": True,
+            "total": 2,
+            "sessions": [_session("ss_1"), _session("ss_2")],
         }
     )
     p2 = ok_response(
         {
-            "sync_sessions": [_session("ss_3")],
-            "limit": 2,
-            "offset": 2,
-            "has_more": False,
+            "total": 1,
+            "sessions": [_session("ss_3")],
         }
     )
     transport, opener = make_transport([p1, p2])
@@ -77,9 +71,9 @@ def test_get_returns_typed_session_with_error_block_when_failed() -> None:
                     **_session("ss_1", "failed"),
                     "error": {"type": "BankError", "message": "down"},
                     "performance": {
-                        "total_duration": 1.5,
-                        "complexity_score": 0.8,
-                        "sync_speed_score": 0.9,
+                        "total_duration": 90,
+                        "complexity_score": "0.8",
+                        "sync_speed_score": "0.9",
                     },
                 }
             )
@@ -89,7 +83,7 @@ def test_get_returns_typed_session_with_error_block_when_failed() -> None:
     assert session.error is not None
     assert session.error.message == "down"
     assert session.performance is not None
-    assert session.performance.total_duration == 1.5
+    assert session.performance.complexity_score == 0.8
 
 
 def test_get_404_session_not_found() -> None:

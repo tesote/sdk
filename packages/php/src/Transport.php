@@ -6,14 +6,18 @@ namespace Tesote\Sdk;
 
 use Tesote\Sdk\Cache\CacheBackend;
 use Tesote\Sdk\Errors\ApiException;
+use Tesote\Sdk\Errors\TransportException;
 use Tesote\Sdk\Http\CurlErrorClassifier;
 use Tesote\Sdk\Http\CurlInterface;
+use Tesote\Sdk\Http\CurlResult;
+use Tesote\Sdk\Internal\Answers;
 use Tesote\Sdk\Internal\BackoffStrategy;
 use Tesote\Sdk\Internal\CacheKey;
 use Tesote\Sdk\Internal\JsonCodec;
 use Tesote\Sdk\Internal\RateLimitTracker;
 use Tesote\Sdk\Internal\RequestBuilder;
 use Tesote\Sdk\Internal\RequestSummarizer;
+use Tesote\Sdk\Internal\RetryAfter;
 use Tesote\Sdk\Internal\RetryPolicy;
 use Tesote\Sdk\Internal\TransportConfig;
 use Tesote\Sdk\Internal\Uuid;
@@ -32,7 +36,6 @@ final class Transport
     public const VERSION = '0.2.0';
     public const DEFAULT_BASE_URL = 'https://equipo.tesote.com/api';
 
-    private readonly string $apiKey;
     private readonly int $maxAttempts;
     private readonly ?CacheBackend $cache;
     private readonly CurlInterface $curl;
@@ -63,7 +66,6 @@ final class Transport
     public function __construct(array $config)
     {
         $cfg = new TransportConfig($config);
-        $this->apiKey = $cfg->apiKey;
         $this->maxAttempts = $cfg->maxAttempts;
         $this->cache = $cfg->cache;
         $this->curl = $cfg->curl;
@@ -86,13 +88,22 @@ final class Transport
      *
      * @param string                                   $method  Uppercase HTTP verb.
      * @param string                                   $path    Path relative to base URL, including version segment.
-     * @param array<string, scalar|array<int|string, scalar>>|null $query
+     * @param array<string, mixed>|null                $query   Scalars or lists of scalars; null values are left out.
      * @param array<mixed>|null                        $body    JSON-encodable structure.
      * @param array{
      *     idempotencyKey?: string|null,
      *     cacheTtl?: int|null,
      *     headers?: array<string, string>,
-     * } $opts
+     *     retrySafe?: bool,
+     *     requiredKeys?: list<string>,
+     * } $opts headers: each replaces the SDK's own of the same name.
+     *     retrySafe: the request may be sent again when its answer is lost. Default:
+     *     true for a read (GET, HEAD), false for the rest. The API does not read
+     *     Idempotency-Key, so a key does not make a request safe. Only a read is cached.
+     *     requiredKeys: what the answer must have, and not as null; one without is not
+     *     cached and throws a TransportException. "results[]" is a list of objects,
+     *     "account{}" an object, "per_page#" a number of 1 or more, and
+     *     "results[].account_id" the key account_id of every entry of results.
      *
      * @return array<mixed>|null
      */
@@ -105,84 +116,57 @@ final class Transport
     ): ?array {
         $method = strtoupper($method);
         $url = $this->builder->buildUrl($path, $query);
-        $isMutation = RetryPolicy::isMutating($method);
-        $cacheKey = CacheKey::for($method, $url, $this->apiKey);
-        $cacheTtl = isset($opts['cacheTtl']) ? (int) $opts['cacheTtl'] : 0;
+        $cacheTtl = (int) ($opts['cacheTtl'] ?? 0);
+        $requiredKeys = $opts['requiredKeys'] ?? [];
+        $cached = $this->cache !== null && $cacheTtl > 0 && !RetryPolicy::isMutating($method);
+        $authorization = $this->builder->headers($opts['headers'] ?? [], null)['Authorization'];
 
-        if (!$isMutation && $this->cache !== null && $cacheTtl > 0) {
-            $hit = $this->cache->get($cacheKey);
-            if ($hit !== null) {
+        if ($cached) {
+            $hit = $this->cache->get(CacheKey::for($method, $url, $authorization));
+            // why: an entry stored by a call that required fewer keys is no answer to this one.
+            if ($hit !== null && Answers::missingKey($hit['body'], $requiredKeys) === null) {
                 $this->rateLimit->record($hit['headers']);
                 return is_array($hit['body']) ? $hit['body'] : null;
             }
         }
 
-        $idempotencyKey = $opts['idempotencyKey'] ?? null;
-        if ($isMutation && $idempotencyKey === null) {
-            $idempotencyKey = Uuid::v4();
+        [$result, $summary, $attempts] = $this->send($method, $path, $query, $body, $opts);
+        if ($this->cache !== null && RetryPolicy::isMutating($method)) {
+            // why: the server has changed, whether or not this answer can be read.
+            $this->cache->delete(CacheKey::for('GET', $url, $authorization));
+        }
+        $unreadable = static fn (string $what, ?\Throwable $cause = null): TransportException => new TransportException(
+            "$method $path: $what",
+            TransportException::INVALID_RESPONSE,
+            $result->status,
+            $result->headers['x-request-id'] ?? null,
+            null,
+            null,
+            $result->body,
+            $summary,
+            $attempts,
+            $cause,
+        );
+        try {
+            $decoded = JsonCodec::decode($result->body);
+        } catch (\JsonException $e) {
+            throw $unreadable('the answer is not JSON', $e);
+        }
+        $missing = $requiredKeys === []
+            ? null
+            : Answers::missingKey(json_decode($result->body), $requiredKeys);
+        if ($missing !== null) {
+            throw $unreadable("the answer has no valid \"$missing\"");
         }
 
-        $headers = $this->builder->defaultHeaders($opts['headers'] ?? []);
-        if ($idempotencyKey !== null) {
-            $headers['Idempotency-Key'] = $idempotencyKey;
+        if ($cached) {
+            $this->cache->set(CacheKey::for($method, $url, $authorization), [
+                'body' => $decoded,
+                'headers' => $result->headers,
+                'status' => $result->status,
+            ], $cacheTtl);
         }
-
-        $encodedBody = $body !== null ? JsonCodec::encode($body) : null;
-        $summary = $this->summarizer->summarise($method, $path, $query, $body);
-        $lastException = null;
-
-        for ($attempt = 1; $attempt <= $this->maxAttempts; $attempt++) {
-            $options = $this->builder->buildCurlOptions($method, $url, $headers, $encodedBody);
-            $result = $this->curl->execute($options);
-            $this->log($method, $url, ['status' => $result->status, 'attempt' => $attempt]);
-
-            if ($result->errno !== 0) {
-                $exception = CurlErrorClassifier::classify($result, $summary, $attempt);
-                $lastException = $exception;
-                if (RetryPolicy::shouldRetryTransport($result, $method, $idempotencyKey) && $attempt < $this->maxAttempts) {
-                    $this->backoff->sleep($this->backoff->delayMs($attempt, null));
-                    continue;
-                }
-                throw $exception;
-            }
-
-            $this->rateLimit->record($result->headers);
-
-            if ($result->status >= 200 && $result->status < 300) {
-                $decoded = JsonCodec::decode($result->body);
-                if (!$isMutation && $this->cache !== null && $cacheTtl > 0) {
-                    $this->cache->set($cacheKey, [
-                        'body' => $decoded,
-                        'headers' => $result->headers,
-                        'status' => $result->status,
-                    ], $cacheTtl);
-                } elseif ($isMutation && $this->cache !== null) {
-                    // why: any mutation on the resource path should bust the matching GET cache entry.
-                    $this->cache->delete(CacheKey::for('GET', $url, $this->apiKey));
-                }
-                return $decoded;
-            }
-
-            if (RetryPolicy::isRetriableStatus($result->status) && $attempt < $this->maxAttempts) {
-                $delay = $this->backoff->delayMs($attempt, RetryPolicy::parseRetryAfter($result->headers));
-                $this->backoff->sleep($delay);
-                continue;
-            }
-
-            throw ApiException::fromResponse(
-                $result->status,
-                $result->body,
-                $result->headers,
-                $summary,
-                $attempt,
-            );
-        }
-
-        // why: every loop iteration either returns, continues, or throws; this is unreachable.
-        if ($lastException !== null) {
-            throw $lastException;
-        }
-        throw new \LogicException('Transport loop exited without a result; should be unreachable');
+        return $decoded;
     }
 
     /**
@@ -191,11 +175,12 @@ final class Transport
      * Used by export endpoints that return CSV / pretty-printed JSON files
      * rather than the standard JSON envelope. Skips the response cache.
      *
-     * @param array<string, scalar|array<int|string, scalar>>|null $query
-     * @param array<mixed>|null                                    $body
+     * @param array<string, mixed>|null $query
+     * @param array<mixed>|null         $body
      * @param array{
      *     idempotencyKey?: string|null,
      *     headers?: array<string, string>,
+     *     retrySafe?: bool,
      * } $opts
      *
      * @return array{body: string, headers: array<string, string>, status: int}
@@ -207,68 +192,60 @@ final class Transport
         ?array $body = null,
         array $opts = [],
     ): array {
-        $method = strtoupper($method);
+        [$result] = $this->send(strtoupper($method), $path, $query, $body, $opts);
+        return [
+            'body' => $result->body,
+            'headers' => $result->headers,
+            'status' => $result->status,
+        ];
+    }
+
+    /**
+     * Send until an answer with a 2xx status or an error that may not be retried.
+     *
+     * @param array<string, mixed>|null $query
+     * @param array<mixed>|null         $body
+     * @param array{idempotencyKey?: string|null, headers?: array<string, string>, retrySafe?: bool} $opts
+     *
+     * @return array{CurlResult, array<string, mixed>, int} the answer, the request summary, the attempts
+     */
+    private function send(string $method, string $path, ?array $query, ?array $body, array $opts): array
+    {
         $url = $this->builder->buildUrl($path, $query);
         $isMutation = RetryPolicy::isMutating($method);
+        $retrySafe = $opts['retrySafe'] ?? !$isMutation;
 
-        $idempotencyKey = $opts['idempotencyKey'] ?? null;
-        if ($isMutation && $idempotencyKey === null) {
-            $idempotencyKey = Uuid::v4();
-        }
-
-        $headers = $this->builder->defaultHeaders($opts['headers'] ?? []);
-        if ($idempotencyKey !== null) {
-            $headers['Idempotency-Key'] = $idempotencyKey;
-        }
-
-        $encodedBody = $body !== null ? JsonCodec::encode($body) : null;
+        $idempotencyKey = $opts['idempotencyKey'] ?? ($isMutation ? Uuid::v4() : null);
+        $options = $this->builder->buildCurlOptions(
+            $method,
+            $url,
+            $this->builder->headers($opts['headers'] ?? [], $idempotencyKey),
+            $body !== null ? JsonCodec::encode($body) : null,
+        );
         $summary = $this->summarizer->summarise($method, $path, $query, $body);
-        $lastException = null;
 
-        for ($attempt = 1; $attempt <= $this->maxAttempts; $attempt++) {
-            $options = $this->builder->buildCurlOptions($method, $url, $headers, $encodedBody);
+        for ($attempt = 1; ; $attempt++) {
             $result = $this->curl->execute($options);
             $this->log($method, $url, ['status' => $result->status, 'attempt' => $attempt]);
 
             if ($result->errno !== 0) {
-                $exception = CurlErrorClassifier::classify($result, $summary, $attempt);
-                $lastException = $exception;
-                if (RetryPolicy::shouldRetryTransport($result, $method, $idempotencyKey) && $attempt < $this->maxAttempts) {
-                    $this->backoff->sleep($this->backoff->delayMs($attempt, null));
-                    continue;
+                $error = CurlErrorClassifier::classify($result, $summary, $attempt);
+                $again = RetryPolicy::shouldRetryTransport($result, $retrySafe);
+            } else {
+                $this->rateLimit->record($result->headers);
+                if ($result->status >= 200 && $result->status < 300) {
+                    return [$result, $summary, $attempt];
                 }
-                throw $exception;
+                $error = ApiException::fromResponse($result->status, $result->body, $result->headers, $summary, $attempt);
+                $again = RetryPolicy::shouldRetryAnswer($error, $retrySafe);
             }
 
-            $this->rateLimit->record($result->headers);
-
-            if ($result->status >= 200 && $result->status < 300) {
-                return [
-                    'body' => $result->body,
-                    'headers' => $result->headers,
-                    'status' => $result->status,
-                ];
+            if (!$again || $attempt >= $this->maxAttempts) {
+                throw $error;
             }
-
-            if (RetryPolicy::isRetriableStatus($result->status) && $attempt < $this->maxAttempts) {
-                $delay = $this->backoff->delayMs($attempt, RetryPolicy::parseRetryAfter($result->headers));
-                $this->backoff->sleep($delay);
-                continue;
-            }
-
-            throw ApiException::fromResponse(
-                $result->status,
-                $result->body,
-                $result->headers,
-                $summary,
-                $attempt,
-            );
+            $seconds = RetryAfter::seconds($result->headers, $result->body);
+            $this->backoff->sleep($this->backoff->delayMs($attempt, $seconds));
         }
-
-        if ($lastException !== null) {
-            throw $lastException;
-        }
-        throw new \LogicException('Transport loop exited without a result; should be unreachable');
     }
 
     /**

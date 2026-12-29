@@ -70,7 +70,7 @@ public sealed class TransactionsTests : System.IDisposable
     {
         _server
             .Given(Request.Create().WithPath("/api/v2/transactions/tx_1").UsingGet())
-            .RespondWith(Response.Create().WithStatusCode(200).WithBody(TxJson));
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("{\"transaction\":" + TxJson + "}"));
 
         using var client = TestHelpers.NewV2(_server.Url + "/api");
         var tx = await client.Transactions.GetAsync("tx_1");
@@ -104,7 +104,6 @@ public sealed class TransactionsTests : System.IDisposable
         {
             Count = 100,
             Cursor = "now",
-            Options = new TransactionsClient.SyncOptions { IncludeRunningBalance = true },
         };
         var result = await client.Transactions.SyncAsync("acc_1", req);
         Assert.Equal("c2", result.NextCursor);
@@ -114,7 +113,6 @@ public sealed class TransactionsTests : System.IDisposable
         var body = entry.RequestMessage.Body!;
         Assert.Contains("\"count\":100", body);
         Assert.Contains("\"cursor\":\"now\"", body);
-        Assert.Contains("\"include_running_balance\":true", body);
     }
 
     [Fact]
@@ -149,8 +147,8 @@ public sealed class TransactionsTests : System.IDisposable
         _server
             .Given(Request.Create().WithPath("/api/v2/transactions/bulk").UsingPost())
             .RespondWith(Response.Create().WithStatusCode(200)
-                .WithBody("{\"bulk_results\":[{\"account_id\":\"acc_1\",\"transactions\":[" + TxJson + "]," +
-                          "\"pagination\":{\"has_more\":false,\"per_page\":50,\"after_id\":\"tx_1\",\"before_id\":\"tx_1\"}}]}"));
+                .WithBody("{\"results\":[{\"account_id\":\"acc_1\",\"total\":1,\"transactions\":[" + TxJson + "]," +
+                          "\"pagination\":{\"current_page\":1,\"per_page\":50,\"total_pages\":1,\"total_count\":1}}]}"));
 
         using var client = TestHelpers.NewV2(_server.Url + "/api");
         var result = await client.Transactions.BulkAsync(new[] { "acc_1", "acc_2" });
@@ -164,14 +162,14 @@ public sealed class TransactionsTests : System.IDisposable
         _server
             .Given(Request.Create().WithPath("/api/v2/transactions/search").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200)
-                .WithBody("{\"transactions\":[" + TxJson + "],\"total\":1}"));
+                .WithBody("{\"transactions\":[" + TxJson + "],\"pagination\":{\"page\":1,\"per_page\":10,\"total_pages\":1,\"total_count\":1}}"));
 
         using var client = TestHelpers.NewV2(_server.Url + "/api");
         var result = await client.Transactions.SearchAsync("hi", limit: 10);
         Assert.Equal(1, result.Total);
         var entry = Assert.Single(_server.LogEntries);
         Assert.Contains("q=hi", entry.RequestMessage.Url);
-        Assert.Contains("limit=10", entry.RequestMessage.Url);
+        Assert.Contains("per_page=10", entry.RequestMessage.Url);
     }
 
     [Fact]

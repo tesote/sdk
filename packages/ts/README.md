@@ -49,6 +49,10 @@ try {
 }
 ```
 
+## Transaction orders, batches, payment methods
+
+The API no longer has them, and no other endpoints replace them. `client.transactionOrders`, `client.batches` and `client.paymentMethods` stay, and every method raises `EndpointRemovedError` without a request.
+
 ## Docs
 
 Full reference: <https://www.tesote.com/docs/sdk/ts>

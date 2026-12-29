@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tesote\Sdk\V1;
 
+use Tesote\Sdk\Internal\Operations;
 use Tesote\Sdk\Models\Transaction;
 use Tesote\Sdk\Transport;
 
@@ -18,13 +19,11 @@ final class Transactions
 
     public function get(string $id): Transaction
     {
-        $body = $this->transport->request(
-            'GET',
-            '/v1/transactions/' . rawurlencode($id),
-            null,
-            null,
-            ['cacheTtl' => self::SHOW_TTL],
-        ) ?? [];
-        return Transaction::fromArray($body);
+        return Transaction::fromArray(Operations::call(
+            $this->transport,
+            'GET /v1/transactions/{transaction_id}',
+            ids: [$id],
+            opts: ['cacheTtl' => self::SHOW_TTL],
+        )['transaction']);
     }
 }

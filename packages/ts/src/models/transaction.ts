@@ -12,12 +12,17 @@ export interface TransactionCategory {
 
 export interface TransactionCounterparty {
   name: string;
+  /** Your own identifier of the counterparty. */
+  external_identifier?: string | null;
+  email?: string | null;
 }
 
 export interface TransactionData {
   amount_cents: number;
   currency: string;
   description: string;
+  /** A second description, from the banks that give one. */
+  description_2?: string | null;
   transaction_date: string;
   created_at: string | null;
   created_at_date: string | null;
@@ -48,6 +53,8 @@ export interface CursorPagination {
 
 export interface TransactionListResponse {
   total: number;
+  /** v2 only. True when the count stopped at the API's cap: there are at least `total` matches. */
+  total_capped?: boolean;
   transactions: Transaction[];
   pagination: CursorPagination;
 }

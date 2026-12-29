@@ -1,103 +1,38 @@
 package com.tesote.sdk.v2;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.tesote.sdk.Transport;
-import com.tesote.sdk.internal.Json;
-import com.tesote.sdk.internal.QueryParams;
+import com.tesote.sdk.errors.EndpointRemovedException;
 import com.tesote.sdk.models.OffsetPage;
 import com.tesote.sdk.models.TransactionOrder;
 
-import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 
 /**
- * Manage transaction orders: read, create (draft), submit, cancel.
+ * Every method throws {@link EndpointRemovedException}.
+ *
+ * @deprecated the API no longer has these endpoints, and no others replace them.
  */
+@Deprecated
 public final class TransactionOrdersClient {
-    private final Transport transport;
+    public TransactionOrdersClient(Transport transport) {}
 
-    public TransactionOrdersClient(Transport transport) { this.transport = transport; }
+    public OffsetPage<TransactionOrder> list(String accountId) { throw removed("list"); }
 
-    public OffsetPage<TransactionOrder> list(String accountId) {
-        return list(accountId, new ListParams());
-    }
+    public OffsetPage<TransactionOrder> list(String accountId, ListParams params) { throw removed("list"); }
 
-    public OffsetPage<TransactionOrder> list(String accountId, ListParams params) {
-        Objects.requireNonNull(accountId, "accountId");
-        Objects.requireNonNull(params, "params");
-        Transport.Options opts = Transport.Options.get(
-                "/v2/accounts/" + AccountsClient.encode(accountId) + "/transaction_orders")
-                .query(QueryParams.of()
-                        .put("limit", params.limit)
-                        .put("offset", params.offset)
-                        .put("status", params.status)
-                        .put("created_after", params.createdAfter)
-                        .put("created_before", params.createdBefore)
-                        .put("batch_id", params.batchId)
-                        .build());
-        JsonNode node = transport.request(opts);
-        return Json.treeToValue(node, new TypeReference<OffsetPage<TransactionOrder>>() {});
-    }
+    public TransactionOrder get(String accountId, String orderId) { throw removed("get"); }
 
-    public TransactionOrder get(String accountId, String orderId) {
-        Objects.requireNonNull(accountId, "accountId");
-        Objects.requireNonNull(orderId, "orderId");
-        Transport.Options opts = Transport.Options.get(
-                "/v2/accounts/" + AccountsClient.encode(accountId)
-                        + "/transaction_orders/" + AccountsClient.encode(orderId));
-        return Json.treeToValue(transport.request(opts), TransactionOrder.class);
-    }
+    public TransactionOrder create(String accountId, CreateRequest request) { throw removed("create"); }
 
-    /**
-     * Create a draft order. If {@code request.idempotencyKey} is set the
-     * server returns the existing order on retry; we also forward it as the
-     * {@code Idempotency-Key} HTTP header so transport-level retries are safe.
-     */
-    public TransactionOrder create(String accountId, CreateRequest request) {
-        Objects.requireNonNull(accountId, "accountId");
-        Objects.requireNonNull(request, "request");
-        Transport.Options opts = new Transport.Options();
-        opts.method = "POST";
-        opts.path = "/v2/accounts/" + AccountsClient.encode(accountId) + "/transaction_orders";
-        Map<String, Object> envelope = new LinkedHashMap<>();
-        envelope.put("transaction_order", request.toMap());
-        opts.jsonBody(envelope);
-        if (request.idempotencyKey != null) {
-            opts.idempotencyKey(request.idempotencyKey);
-        }
-        return Json.treeToValue(transport.request(opts), TransactionOrder.class);
-    }
+    public TransactionOrder submit(String accountId, String orderId) { throw removed("submit"); }
 
-    public TransactionOrder submit(String accountId, String orderId) {
-        return submit(accountId, orderId, null);
-    }
+    public TransactionOrder submit(String accountId, String orderId, String token) { throw removed("submit"); }
 
-    public TransactionOrder submit(String accountId, String orderId, String token) {
-        Objects.requireNonNull(accountId, "accountId");
-        Objects.requireNonNull(orderId, "orderId");
-        Transport.Options opts = new Transport.Options();
-        opts.method = "POST";
-        opts.path = "/v2/accounts/" + AccountsClient.encode(accountId)
-                + "/transaction_orders/" + AccountsClient.encode(orderId) + "/submit";
-        Map<String, Object> body = new LinkedHashMap<>();
-        if (token != null) body.put("token", token);
-        opts.jsonBody(body);
-        return Json.treeToValue(transport.request(opts), TransactionOrder.class);
-    }
+    public TransactionOrder cancel(String accountId, String orderId) { throw removed("cancel"); }
 
-    public TransactionOrder cancel(String accountId, String orderId) {
-        Objects.requireNonNull(accountId, "accountId");
-        Objects.requireNonNull(orderId, "orderId");
-        Transport.Options opts = new Transport.Options();
-        opts.method = "POST";
-        opts.path = "/v2/accounts/" + AccountsClient.encode(accountId)
-                + "/transaction_orders/" + AccountsClient.encode(orderId) + "/cancel";
-        opts.body = "{}".getBytes(StandardCharsets.UTF_8);
-        opts.bodyShape = "0 fields";
-        return Json.treeToValue(transport.request(opts), TransactionOrder.class);
+    private static EndpointRemovedException removed(String method) {
+        return new EndpointRemovedException("transactionOrders." + method
+                + ": the API no longer has this endpoint, and no other replaces it");
     }
 
     public static final class ListParams {
@@ -137,21 +72,6 @@ public final class TransactionOrdersClient {
         public CreateRequest scheduledFor(String v) { this.scheduledFor = v; return this; }
         public CreateRequest idempotencyKey(String v) { this.idempotencyKey = v; return this; }
         public CreateRequest metadata(Map<String, Object> v) { this.metadata = v; return this; }
-
-        Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            if (destinationPaymentMethodId != null) {
-                m.put("destination_payment_method_id", destinationPaymentMethodId);
-            }
-            if (beneficiary != null) m.put("beneficiary", beneficiary.toMap());
-            if (amount != null) m.put("amount", amount);
-            if (currency != null) m.put("currency", currency);
-            if (description != null) m.put("description", description);
-            if (scheduledFor != null) m.put("scheduled_for", scheduledFor);
-            if (idempotencyKey != null) m.put("idempotency_key", idempotencyKey);
-            if (metadata != null) m.put("metadata", metadata);
-            return m;
-        }
     }
 
     /** Inline beneficiary (creates a payment method server-side on first use). */
@@ -167,15 +87,5 @@ public final class TransactionOrdersClient {
         public Beneficiary accountNumber(String v) { this.accountNumber = v; return this; }
         public Beneficiary identificationType(String v) { this.identificationType = v; return this; }
         public Beneficiary identificationNumber(String v) { this.identificationNumber = v; return this; }
-
-        Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            if (name != null) m.put("name", name);
-            if (bankCode != null) m.put("bank_code", bankCode);
-            if (accountNumber != null) m.put("account_number", accountNumber);
-            if (identificationType != null) m.put("identification_type", identificationType);
-            if (identificationNumber != null) m.put("identification_number", identificationNumber);
-            return m;
-        }
     }
 }

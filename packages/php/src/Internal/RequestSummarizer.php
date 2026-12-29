@@ -17,8 +17,8 @@ final class RequestSummarizer
     }
 
     /**
-     * @param array<string, scalar|array<int|string, scalar>>|null $query
-     * @param array<mixed>|null                                    $body
+     * @param array<string, mixed>|null $query
+     * @param array<mixed>|null         $body
      *
      * @return array<string, mixed>
      */

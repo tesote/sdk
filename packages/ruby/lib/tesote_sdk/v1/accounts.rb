@@ -10,7 +10,8 @@ module TesoteSdk
 
       # GET /v1/accounts
       def list(query = {}, opts: {})
-        body = @transport.request('GET', 'accounts', query: query, opts: with_cache(opts, INDEX_CACHE_TTL))
+        body = Operations.call(@transport, 'GET /v1/accounts',
+                               params: query, opts: with_cache(opts, INDEX_CACHE_TTL))
         Models::AccountList.from_hash(body)
       end
 
@@ -18,15 +19,17 @@ module TesoteSdk
       def get(id, opts: {})
         raise ArgumentError, 'id is required' if id.nil? || id.to_s.empty?
 
-        body = @transport.request('GET', "accounts/#{id}", opts: with_cache(opts, SHOW_CACHE_TTL))
-        Models::Account.from_hash(body)
+        body = Operations.call(@transport, 'GET /v1/accounts/{account_id}', id,
+                               opts: with_cache(opts, SHOW_CACHE_TTL))
+        Models::Account.from_hash(body['account'])
       end
 
       # GET /v1/accounts/{id}/transactions
       def list_transactions(account_id, query = {}, opts: {})
         raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
 
-        body = @transport.request('GET', "accounts/#{account_id}/transactions", query: query, opts: opts)
+        body = Operations.call(@transport, 'GET /v1/accounts/{account_id}/transactions', account_id,
+                               params: query, opts: opts)
         Models::TransactionList.from_hash(body)
       end
 

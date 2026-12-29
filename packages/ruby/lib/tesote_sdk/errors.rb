@@ -57,7 +57,7 @@ module TesoteSdk
     end
   end
 
-  # Bad SDK config; raised at construction.
+  # Bad SDK config or a bad argument; raised before anything is sent.
   class ConfigError < Error; end
 
   # Calling a method whose upstream endpoint is gone in this version.
@@ -74,8 +74,7 @@ module TesoteSdk
 
     # why: single dispatcher used by Transport — keeps mapping logic out of caller paths.
     def self.from_response(response, body, request_summary, attempts: 1)
-      parsed = parse_body(body)
-      envelope = parsed.is_a?(Hash) ? parsed : {}
+      envelope = envelope(body)
       error_code = envelope['error_code']
       message = envelope['error'] || synthesize_message(response)
       error_id = envelope['error_id']
@@ -104,6 +103,12 @@ module TesoteSdk
       ApiError
     end
 
+    # The error the API describes in its answer; empty when there is none, as from a proxy.
+    def self.envelope(body)
+      parsed = parse_body(body)
+      parsed.is_a?(Hash) ? parsed : {}
+    end
+
     def self.parse_body(body)
       return nil if body.nil? || body.empty?
 
@@ -116,14 +121,23 @@ module TesoteSdk
       "HTTP #{response.code} #{response.message}"
     end
 
+    # The seconds that the API asks to wait, rounded up; nil when it does not say.
     def self.parse_retry_after(response, envelope_value)
-      header = response['retry-after'] || response['Retry-After']
-      return Integer(header) if header && header.match?(/\A\d+\z/)
-      return Integer(envelope_value) if envelope_value.is_a?(Integer)
-      return Integer(envelope_value) if envelope_value.is_a?(String) && envelope_value.match?(/\A\d+\z/)
-
-      nil
+      retry_wait(response, envelope_value)&.ceil
     end
+
+    # .parse_retry_after to the fraction, which is how long the transport waits.
+    def self.retry_wait(response, envelope_value)
+      parse_seconds(response['retry-after']) || parse_seconds(envelope_value)
+    end
+
+    def self.parse_seconds(value)
+      seconds = Float(value, exception: false)
+      return if seconds.nil? || seconds.nan? || seconds.negative?
+
+      [seconds, Float::MAX].min
+    end
+    private_class_method :parse_seconds
   end
 
   # 401
@@ -134,6 +148,10 @@ module TesoteSdk
   class WorkspaceSuspendedError < ApiError; end
   class AccountDisabledError < ApiError; end
   class HistorySyncForbiddenError < ApiError; end
+  # The API key may not read this account.
+  class ForbiddenAccountScopeError < ApiError; end
+  # The API key may not do this.
+  class ForbiddenActionScopeError < ApiError; end
 
   # 404
   class NotFoundError < ApiError; end
@@ -165,6 +183,10 @@ module TesoteSdk
   class ValidationError < ApiError; end
   class BatchValidationError < ApiError; end
   class BankSubmissionError < ApiError; end
+  # The message lists the values the API takes.
+  class InvalidStatusError < ApiError; end
+  # No bank connection of the account can be synced.
+  class AccountNotSyncableError < UnprocessableContentError; end
 
   # 429
   class RateLimitExceededError < ApiError; end
@@ -176,12 +198,16 @@ module TesoteSdk
   # 503
   class ServiceUnavailableError < ApiError; end
   class BankUnderMaintenanceError < ServiceUnavailableError; end
+  # Too slow on the server. Narrow the query; it is not retried.
+  class QueryTimeoutError < ServiceUnavailableError; end
 
   ApiError.register('UNAUTHORIZED', UnauthorizedError)
   ApiError.register('API_KEY_REVOKED', ApiKeyRevokedError)
   ApiError.register('WORKSPACE_SUSPENDED', WorkspaceSuspendedError)
   ApiError.register('ACCOUNT_DISABLED', AccountDisabledError)
   ApiError.register('HISTORY_SYNC_FORBIDDEN', HistorySyncForbiddenError)
+  ApiError.register('FORBIDDEN_ACCOUNT_SCOPE', ForbiddenAccountScopeError)
+  ApiError.register('FORBIDDEN_ACTION_SCOPE', ForbiddenActionScopeError)
 
   ApiError.register('ACCOUNT_NOT_FOUND', AccountNotFoundError)
   ApiError.register('TRANSACTION_NOT_FOUND', TransactionNotFoundError)
@@ -209,12 +235,15 @@ module TesoteSdk
   ApiError.register('VALIDATION_ERROR', ValidationError)
   ApiError.register('BATCH_VALIDATION_ERROR', BatchValidationError)
   ApiError.register('BANK_SUBMISSION_ERROR', BankSubmissionError)
+  ApiError.register('INVALID_STATUS', InvalidStatusError)
+  ApiError.register('ACCOUNT_NOT_SYNCABLE', AccountNotSyncableError)
 
   ApiError.register('RATE_LIMIT_EXCEEDED', RateLimitExceededError)
   ApiError.register('SYNC_RATE_LIMIT_EXCEEDED', SyncRateLimitExceededError)
 
   ApiError.register('INTERNAL_ERROR', InternalServerError)
   ApiError.register('BANK_UNDER_MAINTENANCE', BankUnderMaintenanceError)
+  ApiError.register('QUERY_TIMEOUT', QueryTimeoutError)
 
   # Transport-level failures: no usable HTTP response.
   class TransportError < Error; end

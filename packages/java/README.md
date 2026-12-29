@@ -30,14 +30,15 @@ Maven:
 
 ```java
 import com.tesote.sdk.v2.V2Client;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.tesote.sdk.models.Account;
+import com.tesote.sdk.models.AccountsPage;
 
 V2Client client = V2Client.builder()
     .apiKey(System.getenv("TESOTE_API_KEY"))
     .build();
 
-JsonNode accounts = client.accounts().list();
-JsonNode one = client.accounts().get("acct_42");
+AccountsPage accounts = client.accounts().list();
+Account one = client.accounts().get("acct_42");
 ```
 
 Versioned clients live side-by-side; consumers pick a version:
@@ -52,7 +53,7 @@ import com.tesote.sdk.v2.V2Client;
 ```java
 V2Client client = V2Client.builder()
     .apiKey(apiKey)
-    .baseUrl("https://equipo-staging.tesote.com/api")
+    .baseUrl("https://demo.tesote.com/api")
     .userAgent("MyApp/1.0")
     .requestTimeout(java.time.Duration.ofSeconds(30))
     .retryPolicy(new com.tesote.sdk.Transport.RetryPolicy(
@@ -94,6 +95,10 @@ full taxonomy.
 
 The platform is poll-based for v1/v2 — there are no server push notifications.
 
+## Transaction orders, batches, payment methods
+
+The API no longer has them, and no other endpoints replace them. `transactionOrders()`, `batches()` and `paymentMethods()` stay, deprecated, and every method throws `EndpointRemovedException` without a request.
+
 ## Runtime dependencies
 
 The SDK ships with **one** runtime dependency:
@@ -101,11 +106,8 @@ The SDK ships with **one** runtime dependency:
 - `com.fasterxml.jackson.core:jackson-databind` — JSON parsing.
 
 `jakarta.json` was the preferred choice (truly stdlib-adjacent), but its
-pull-style API made the dynamic error envelope and response shapes (`JsonNode`
-trees with optional fields) substantially more code for callers and the
-transport. Jackson's `JsonNode` lets resource clients return raw trees today
-and migrate to typed records in subsequent releases without breaking the
-public surface.
+pull-style API made the error envelope and the typed records with optional
+fields substantially more code.
 
 HTTP, retries, caching, and concurrency primitives use the JDK standard
 library (`java.net.http.HttpClient`, `java.util.concurrent`).

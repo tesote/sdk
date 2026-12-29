@@ -29,11 +29,10 @@ public sealed class SyncSessionsTests : System.IDisposable
         _server
             .Given(Request.Create().WithPath("/api/v2/accounts/acc_1/sync_sessions").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200)
-                .WithBody("{\"sync_sessions\":[" +
+                .WithBody("{\"total\":1,\"sessions\":[" +
                           "{\"id\":\"ss_1\",\"status\":\"completed\"," +
                           "\"started_at\":\"2026-04-01T00:00:00Z\",\"completed_at\":\"2026-04-01T00:01:00Z\"," +
-                          "\"transactions_synced\":10,\"accounts_count\":1,\"error\":null,\"performance\":null}]," +
-                          "\"limit\":50,\"offset\":0,\"has_more\":false}"));
+                          "\"transactions_synced\":10,\"error\":null,\"performance\":null}]}"));
 
         using var client = TestHelpers.NewV2(_server.Url + "/api");
         var result = await client.SyncSessions.ListAsync("acc_1", limit: 50, offset: 0, status: "completed");

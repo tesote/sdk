@@ -1,8 +1,5 @@
-# Vendored from upstream — do not edit by hand.
-# Source: engines/tesote_api/docs/openapi_v2.yaml
-# Upstream repo: tesote/treasury
-# Upstream commit: f28eeb2be39895cb1e8ff45a6b9cad3706c7491f
-# Refresh: see spec/README.md
+# Vendored API description, v2. Do not edit by hand: bin/vendor_spec.py writes it.
+# SHA-256 of the document it was made from: 2e9f84d87865e93c79132fb800e7315dcf77f2a8ed2899a1c13048324e66509c
 openapi: 3.1.0
 info:
   title: Tesote API
@@ -27,28 +24,26 @@ info:
     - **Enterprise Ready**: Built for scale with advanced rate limiting and monitoring
     - **Backward Compatible**: Smooth migration path from v1.0.0
 
-    ## Rate Limiting (Enhanced)
-    The v2.0.0 API implements enhanced rate limiting:
-    - **Standard Tier**: 200 requests per minute per IP address
-    - **Premium Tier**: 500 requests per minute per IP address  
-    - **Enterprise Tier**: 1000 requests per minute per IP address
-    - **Window**: 60-second rolling window with burst allowance
-    - **Response**: `429 Too Many Requests` with detailed retry information
-    - **Headers**: Enhanced rate limit headers including remaining quota and reset time
+    ## Rate Limiting
+    - **Per API key**: 200 requests per minute
+    - **Per IP address**: 400 requests per minute, whatever the key
+    - **Window**: fixed, one per clock minute: the count starts again at second 0 of every minute (UTC)
+    - **Response**: `429 Too Many Requests` with `error_code: RATE_LIMIT_EXCEEDED`, `retry_after` and a `Retry-After` header: the whole seconds (1 to 60) until the current window ends. A request sent after that wait is counted in a new window
+    - **Headers**: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` (the Unix time, in seconds, at which the current window ends)
 
     ## Transaction Lifecycle: Pending vs Completed 💳
-    
+
     Understanding the transaction lifecycle is crucial for building robust financial applications with Tesote API v2.0.0.
-    
+
     ### Transaction States
     There are two primary transaction states in the Tesote system:
-    - **Pending**: Initial transaction state when first detected from bank data
-    - **Completed**: Final settled state after funds have been fully transferred
-    
+    - **Pending**: the bank listed the movement as not yet posted
+    - **Completed**: the bank listed it as posted; on reads, also a bank movement still pending past the settlement horizon (below)
+
     ### The Pending-to-Completed Transition Process
-    
+
     #### 1. Initial Pending State
-    When a transaction first appears in bank data, it starts as a **pending** transaction:
+    When the bank lists a movement as not yet posted, it starts as a **pending** transaction:
     ```json
     {
       "id": "ff8c37c0-b538-4074-936c-bca2943a9773",
@@ -64,26 +59,9 @@ info:
       "tesote_updated_at": "2024-12-15T10:30:00Z"
     }
     ```
-    
-    #### 2. Bank Data Limitations
-    **Important**: Unlike some financial data providers, bank data does **not** provide reliable indicators for when transactions are fully settled. Banks often show transactions as "completed" in their systems while the actual settlement process is still ongoing.
-    
-    #### 3. Tesote's Aging Logic
-    To address this limitation, Tesote implements **aging logic** that determines when a transaction has likely fully settled:
 
-    - **Daily Sync Requirement**: Aging logic requires **daily Tesote-to-Bank Syncs** (user-initiated in Tesote platform) to function properly
-    - **Business Hours Based**: Currently uses fixed 36 business hours aging across all banks
-    - **Initial Status**: When first discovered, transactions appear as `pending` or `completed` based on age
-    - **Status Evolution**: `pending` → `completed` after 36 business hours (appears in `modified` array)
-    
-    **🚀 Coming Soon**: Our team is actively developing a more intelligent aging algorithm that will include:
-    - **Smart Confidence Scoring**: AI-powered confidence scores (0.0-1.0) for settlement likelihood
-    - **Transaction Pattern Analysis**: Historical transaction behavior analysis
-    - **Dynamic Aging Rules**: Adaptive timing based on transaction types and amounts
-    - **Real-time Risk Assessment**: Enhanced fraud and settlement risk detection
-    
-    #### 4. Completed State Transition
-    Once 36 business hours have elapsed, the transaction transitions to **completed**:
+    #### 2. The Bank Posts It
+    When a later Tesote-to-Bank Sync finds the posted movement, the same transaction becomes **completed**:
     ```json
     {
       "id": "ff8c37c0-b538-4074-936c-bca2943a9773", // Same ID as pending state
@@ -99,11 +77,40 @@ info:
       "tesote_updated_at": "2024-12-17T14:45:00Z" // Updated when status changed
     }
     ```
-    
+    This is a change to the transaction: it appears in the `modified` array of `/transactions/sync`,
+    triggers `sync.updates_available`, and matches `updated_after`.
+
+    #### 3. The Settlement Horizon (a display rule)
+    A pending transaction from a bank feed whose `transaction_date` is more than **7 calendar days**
+    before today (Eastern Time) reads as **completed** on the read surfaces: the `status` field of
+    `GET /transactions/{id}` and the transaction lists, the `status` filter (`status=completed`
+    includes it, `status=pending` excludes it), and exports.
+
+    It is a display rule, not finality. The bank has not posted the movement and the transaction is
+    not changed: a late bank listing of the same movement can still settle it, and may then change its
+    date, amount or reference. That settlement is a real change, delivered like step 2.
+
+    Because the horizon changes nothing:
+    - it emits **no `modified` entry** and no webhook, and `tesote_updated_at` does not move;
+    - it does not change whether a transaction matches `updated_after`: a transaction matches when it
+      changed after the timestamp, whatever its age;
+    - `/transactions/sync` does not apply it. Its `pending` is the bank's own fact, and stays `true` for
+      a movement the bank never posted, so the feed never carries a value that changed with no event.
+
+    **What to store**: store `pending` from `/transactions/sync` as the bank's fact, and read `status` from
+    `GET /transactions/{id}` or the account list when you show or reconcile a transaction. To list the
+    movements the horizon reads as completed, filter the list with `status=completed`.
+
+    The horizon does not apply to:
+    - **Plaid accounts**, which keep Plaid's own pending lifecycle: Plaid retires a pending
+      transaction itself, through `removed`, when it posts or drops;
+    - payments initiated through Tesote, which settle through their order;
+    - manually entered transactions, and transactions with no `transaction_date`.
+
     ### Sync API Behavior During Transitions
-    
-    When a pending transaction becomes completed, the `/transactions/sync` endpoint represents this through:
-    
+
+    When the bank posts a pending transaction (step 2), the `/transactions/sync` endpoint represents this through:
+
     **Modified Array**: Contains the same transaction with updated status
     ```json
     {
@@ -124,68 +131,50 @@ info:
       ]
     }
     ```
-    
+
     **Important**: The same transaction ID persists through the entire lifecycle - only the status and potentially other details change.
-    
-    ### Critical Requirements for Accurate Aging
 
-    #### Daily Tesote-to-Bank Sync Dependency
-    ```
-    ⚠️  CRITICAL: Aging logic requires daily Tesote-to-Bank Syncs (user-initiated)
-
-    Without Recent Tesote-to-Bank Syncs → Cannot Confirm Transaction Status → Aging Stops
-    ```
-
-    **Why Daily Tesote-to-Bank Syncs Matter**:
-    - Tesote must re-verify transaction data from the bank to confirm it still exists
-    - Stale data (>24 hours) cannot be reliably aged due to uncertainty
+    ### Why Tesote-to-Bank Syncs Matter
+    - A pending transaction only becomes completed early (step 2) when a sync sees the bank post it
     - Some pending transactions disappear entirely (authorization holds, cancelled transactions)
     - **Note**: This is about users syncing Tesote with banks, NOT about API consumers syncing with Tesote
 
-    #### Tesote-to-Bank Sync Frequency Recommendations
-    | Account Activity | Recommended Sync Frequency | Aging Reliability |
-    |------------------|---------------------------|-------------------|
-    | **High Volume** (>10 transactions/day) | **2x daily** | Optimal aging timing |
-    | **Medium Volume** (3-10 transactions/day) | **Daily** | Good aging timing |
-    | **Low Volume** (<3 transactions/day) | **Daily** | Standard aging timing |
-    | **No Recent Syncs** (>48 hours) | Immediate | Aging suspended |
-    
     ### Transaction Mutability & Edge Cases
-    
+
     #### Completed Transactions Can Still Change
     Even **completed** transactions are not completely immutable:
     - **Refunds**: Can modify or reverse completed transactions
-    - **Bank Corrections**: Institutions may recategorize or adjust amounts  
+    - **Bank Corrections**: Institutions may recategorize or adjust amounts
     - **Chargebacks**: Credit card disputes can alter transaction details
     - **Currency Adjustments**: International transactions may have final amount adjustments
-    
+
     #### Pending Transactions That May Not Complete
     Some pending transactions may first appear in `added`, then later be `removed` without becoming completed:
     - **Failed transfers** - Insufficient funds or account issues
     - **Cancelled payments** - Business decision or compliance hold
     - **Data adjustments** - Bank corrections to amount or details after settlement
     - **Authorization failures** - Banking security or compliance blocks
-    
+
     These follow the pattern: `added` → `removed` (skipping the completed state).
-    
+
     ### Best Practices for Implementation
-    
+
     #### 1. Handle All Sync Arrays
     ```python
     def process_sync_response(sync_data):
         # Process in order: removed, modified, added
         for removed_tx in sync_data['removed']:
             delete_transaction(removed_tx['transaction_id'])
-            
+
         for modified_tx in sync_data['modified']:
             update_transaction(modified_tx)
-            
+
         for added_tx in sync_data['added']:
-            # Note: added transactions can be either pending or completed
-            # depending on when Tesote first discovers them vs. 36 business hour threshold
+            # Note: added transactions can be either pending or completed, depending
+            # on whether the bank had posted them (`pending` here is the bank's own fact)
             create_or_update_transaction(added_tx)
     ```
-    
+
 
     ## Webhook Notifications 🔔
     **NEW**: Real-time webhook notifications for:
@@ -217,7 +206,6 @@ info:
 
          4. **Configure Security Settings**
         - **HMAC Secret**: Tesote generates a unique secret for payload verification
-        - **IP Whitelist**: Optionally restrict webhook delivery to Tesote's IP addresses (see IP list below)
         - **Retry Policy**: Configure automatic retry attempts for failed deliveries
 
     5. **Monitor Webhook Delivery**
@@ -270,7 +258,7 @@ info:
     ### sync.updates_available Event:
     ```json
     {
-      "id": "webhook-delivery-uuid", 
+      "id": "webhook-delivery-uuid",
       "event": "sync.updates_available",
       "created_at": "2024-12-15T10:30:00Z",
       "data": {
@@ -298,14 +286,14 @@ info:
     Step 1: 🏦 Bank → Transaction occurs (new/updated data)
             ↓
     Step 2: 👤 User initiates Tesote-to-Bank Sync in Tesote platform
-            ↓  
+            ↓
     Step 3: 🔄 Tesote fetches & processes bank data
             ↓
     Step 4: 📡 Webhook sent to your endpoint
             ↓ (< 10 seconds)
     Step 5: 💻 Your webhook handler responds & queues job
             ↓
-    Step 6: 💻 API-Consumer-to-Tesote Sync API call  
+    Step 6: 💻 API-Consumer-to-Tesote Sync API call
             ↓
     Step 7: 🔄 Tesote returns transaction data + new cursor
             ↓
@@ -318,7 +306,7 @@ info:
     ┌─────────────────────────────────────────────┐
     │ 🏦 Bank Data → 🔄 Tesote Platform           │
     │ • User initiates sync in Tesote UI         │
-    │ • Tesote fetches data from bank             │ 
+    │ • Tesote fetches data from bank             │
     │ • Can be manual or scheduled                │
     └─────────────────────────────────────────────┘
                             ↓
@@ -345,24 +333,25 @@ info:
 
     ### 🎯 Key Success Factors
     - **Fast Webhook Response**: Steps ④→⑤ must complete in < 10 seconds
-    - **Cursor Management**: Always store the `new_cursor` from step ⑦ 
-    - **Idempotency**: Use `X-Tesote-Webhook-Id` to avoid duplicate processing
-    - **Error Handling**: Failed webhooks retry 5x with exponential backoff
+    - **Cursor Management**: Always store the `next_cursor` from step ⑦ and send it back on the next call
+    - **At-Least-Once Delivery**: An event can reach you more than once (a retry, or a `sync.updates_available` window sent again after a failure on our side); none is dropped
+    - **Idempotency**: Use `X-Tesote-Webhook-Id` (the same value as the body's `id`) to avoid duplicate processing; every retry of a delivery keeps the same id
+    - **Error Handling**: Failed webhooks are retried 10 times with exponential backoff, over about 8 hours
 
     ### 🚨 Error Handling Flow
     ```
     Webhook Delivery Failed (Timeout/Error)
            │
            ▼
-    ⏰ Retry Schedule:
-    ├─ Attempt 1: +30 seconds
-    ├─ Attempt 2: +2 minutes  
-    ├─ Attempt 3: +8 minutes
-    ├─ Attempt 4: +30 minutes
-    └─ Attempt 5: +2 hours
+    ⏰ Retry Schedule (same X-Tesote-Webhook-Id every time):
+    ├─ Retries 1-5: +30 s, +1 min, +2 min, +4 min, +8 min
+    └─ Retries 6-10: +16 min, +32 min, +1 h, +2 h, +4 h
            │
            ▼ (All retries failed)
-    📧 Alert sent to your dashboard
+    ❌ Delivery marked failed in your dashboard
+           │
+           ▼ (10 deliveries failed in a row over at least 3 days, or an HTTP 410 response)
+    ⏸️ Subscription turned off; the dashboard shows when. Turn it back on once your endpoint is up
     ```
 
     ### 📊 Sync Scenarios Comparison
@@ -380,14 +369,14 @@ info:
     ║                        🚀 IMPLEMENTATION CHECKLIST               ║
     ╠══════════════════════════════════════════════════════════════════╣
     ║ ✅ WEBHOOK ENDPOINT: Respond to POST in < 10 seconds             ║
-    ║ ✅ SIGNATURE VERIFY: timestamp.payload → HMAC-SHA256             ║ 
+    ║ ✅ SIGNATURE VERIFY: timestamp.payload → HMAC-SHA256             ║
     ║ ✅ QUEUE PROCESSING: Don't block webhook with heavy work         ║
     ║ ✅ CLIENT TO TESOTE SYNC: Call /api/v2/transactions/sync         ║
-    ║ ✅ CURSOR STORAGE: Always save new_cursor for next sync          ║
+    ║ ✅ CURSOR STORAGE: Always save next_cursor for next sync         ║
     ║ ✅ IDEMPOTENCY: Use X-Tesote-Webhook-Id to avoid duplicates     ║
     ║                                                                  ║
     ║ 🔴 NEVER: Call sync API from webhook handler directly            ║
-    ║ 🔴 NEVER: Ignore new_cursor - you'll miss future updates        ║
+    ║ 🔴 NEVER: Ignore next_cursor - you'll miss future updates       ║
     ║ 🔴 NEVER: Sync backwards - cursors only move forward            ║
     ╚══════════════════════════════════════════════════════════════════╝
     ```
@@ -401,12 +390,12 @@ info:
     ### Timeline Example: Transaction #1234 Changes
 
     #### **Day 1 - 10:00 AM: Transaction Created**
-    
+
     **Tesote-to-Bank Sync:** User initiates sync, new transaction detected from bank
     ```json
     {
       "id": "tx-1234",
-      "amount": "-2500000", 
+      "amount": "-2500000",
       "description": "Payment to ABC Corp",
       "date": "2024-12-15",
       "status": "pending"
@@ -417,7 +406,7 @@ info:
     ```json
     {
       "id": "webhook-delivery-001",
-      "event": "sync.updates_available", 
+      "event": "sync.updates_available",
       "created_at": "2024-12-15T10:00:30Z",
       "data": {
         "id": "account-uuid-456",
@@ -436,29 +425,29 @@ info:
     ```
 
     **Your Client Response:**
-    1. ✅ **Verify webhook signature** 
+    1. ✅ **Verify webhook signature**
     2. 🔄 **API-Consumer-to-Tesote Sync** - Call sync API to get the new transaction
     3. 💾 **Store new cursor** for next sync
 
     #### **Day 1 - 2:00 PM: Transaction Status Updated**
-    
+
     **Tesote-to-Bank Sync:** User initiates sync, transaction status change to "completed" detected from bank
     ```json
     {
       "id": "tx-1234",
       "amount": "-2500000",
-      "description": "Payment to ABC Corp", 
+      "description": "Payment to ABC Corp",
       "date": "2024-12-15",
       "status": "completed" // ← Changed from "pending"
     }
     ```
 
-    **Webhook Triggered:** `sync.updates_available` 
+    **Webhook Triggered:** `sync.updates_available`
     ```json
     {
       "id": "webhook-delivery-002",
       "event": "sync.updates_available",
-      "created_at": "2024-12-15T14:00:15Z", 
+      "created_at": "2024-12-15T14:00:15Z",
       "data": {
         "id": "account-uuid-456",
         "new_ids": [],
@@ -476,11 +465,11 @@ info:
     ```
 
     #### **Day 2 - 9:00 AM: Transaction Corrected**
-    
+
     **Tesote-to-Bank Sync:** User initiates sync, amount correction detected from bank
     ```json
     {
-      "id": "tx-1234", 
+      "id": "tx-1234",
       "amount": "-2750000", // ← Amount corrected
       "description": "Payment to ABC Corp (Corrected)",
       "date": "2024-12-15",
@@ -495,7 +484,7 @@ info:
       "event": "sync.updates_available",
       "created_at": "2024-12-16T09:00:45Z",
       "data": {
-        "id": "account-uuid-456", 
+        "id": "account-uuid-456",
         "new_ids": [],
         "updated_ids": ["tx-1234"], // ← Same transaction, corrected again
         "removed_ids": [],
@@ -517,125 +506,81 @@ info:
     @app.route('/tesote/webhooks', methods=['POST'])
     def handle_tesote_webhook():
         # 1. Verify signature
-        if not verify_webhook_signature(request.data, request.headers['X-Tesote-Webhook-Signature'], 
+        if not verify_webhook_signature(request.data, request.headers['X-Tesote-Webhook-Signature'],
                                        request.headers['X-Tesote-Webhook-Timestamp'], WEBHOOK_SECRET):
             return 401
-        
-        # 2. Parse webhook data  
+
+        # 2. Parse webhook data
         webhook_data = request.json
         if webhook_data['event'] == 'sync.updates_available':
                      # 3. Queue API-Consumer-to-Tesote Sync job to avoid blocking webhook response
-         sync_queue.enqueue('sync_account_transactions', 
+         sync_queue.enqueue('sync_account_transactions',
                            account_id=webhook_data['data']['id'],
                            webhook_id=webhook_data['id'])
-        
+
         return 200  # Always respond quickly
     ```
 
          #### **API-Consumer-to-Tesote Sync Job Handler:**
      ```python
-     def sync_account_transactions(account_id, webhook_id):
-        # 1. Get stored cursor position
-        cursor = get_stored_cursor(account_id) or "latest"
-        
-                 # 2. API-Consumer-to-Tesote Sync - Call Tesote sync API
-         response = tesote_api.post('/api/v2/transactions/sync', {
-             "tesote_account_id": account_id,
-             "cursor": cursor,
-             "count": 100
-         })
-        
-        # 3. Process transaction changes
-        for transaction in response['added']:
-            create_or_update_transaction(transaction)
-            
-        for transaction in response['modified']: 
-            create_or_update_transaction(transaction)
-            
-        for removal in response['removed']:
-            delete_transaction(removal['transaction_id'])
-        
-                 # 4. Store new cursor for next API-Consumer-to-Tesote Sync
-         if response['new_cursor']:
-             store_cursor(account_id, response['new_cursor'])
-        
+    def sync_account_transactions(account_id, webhook_id):
+        # 1. Start from the cursor you stored on the last sync ("now" only the first time)
+        cursor = get_stored_cursor(account_id) or "now"
+
+        # 2. API-Consumer-to-Tesote Sync - walk every page while has_more is true
+        while True:
+            response = tesote_api.post(f'/api/v2/accounts/{account_id}/transactions/sync', {
+                "cursor": cursor,
+                "count": 100
+            })
+
+            # 3. Process transaction changes (de-duplicate by transaction_id: delivery is at-least-once)
+            for transaction in response['added']:
+                create_or_update_transaction(transaction)
+
+            for transaction in response['modified']:
+                create_or_update_transaction(transaction)
+
+            for removal in response['removed']:
+                delete_transaction(removal['transaction_id'])
+
+            # 4. Store next_cursor after the page is processed; it is present on every 200
+            cursor = response['next_cursor']
+            store_cursor(account_id, cursor)
+
+            if not response['has_more']:
+                break
+
         # 5. Mark webhook as processed (idempotency)
         mark_webhook_processed(webhook_id)
     ```
 
     #### **Key Implementation Notes:**
 
-    1. **Two-Stage Process**: 
+    1. **Two-Stage Process**:
        - **Tesote-to-Bank Sync** is user-initiated in Tesote platform (you control when)
        - **API-Consumer-to-Tesote Sync** is triggered by webhooks (you control how)
-    
-    2. **Idempotency**: Use `X-Tesote-Webhook-Id` header to avoid processing duplicate webhooks
-    
-    3. **Cursor Storage**: Always store the `new_cursor` from **API-Consumer-to-Tesote Sync** responses for subsequent syncs  
-    
+
+    2. **Idempotency**: Delivery is at least once, so the same event can arrive more than once. Use the `X-Tesote-Webhook-Id` header (equal to the body's `id`, and unchanged across retries) to avoid processing duplicate webhooks
+
+    3. **Cursor Storage**: Always store the `next_cursor` from **API-Consumer-to-Tesote Sync** responses for subsequent syncs, and keep calling while `has_more` is `true`
+
     4. **Fast Response**: Webhook endpoints should respond within 10 seconds (queue heavy **API-Consumer-to-Tesote Sync** processing)
-    
-    5. **Error Handling**: Failed webhooks are retried up to 5 times with exponential backoff
-    
+
+    5. **Error Handling**: Failed webhooks are retried up to 10 times with exponential backoff (about 8 hours); respond 410 to stop deliveries to an endpoint for good
+
     6. **Transaction Updates**: The same transaction ID can appear in multiple webhook events as user-initiated **Tesote-to-Bank Sync** detects changes
-    
+
     7. **Cursor Progression**: Cursors move forward chronologically during **API-Consumer-to-Tesote Sync** - never sync backwards
 
 
-
-    ## Tesote Webhook Delivery Infrastructure
-    All webhook requests originate from Tesote's dedicated webhook delivery servers. For enhanced security, you can whitelist these IP addresses:
-
-    ### Webhook Delivery IP Addresses:
-    ```
-    3.134.238.10
-    3.129.111.220
-    52.15.118.168
-    ```
-
-    ### Firewall Configuration:
-    If you use IP-based access control, ensure your firewall allows HTTPS traffic from these IP addresses:
-
-    ```bash
-    # Example iptables rules (Linux)
-    iptables -A INPUT -p tcp -s 3.134.238.10 --dport 443 -j ACCEPT
-    iptables -A INPUT -p tcp -s 3.129.111.220 --dport 443 -j ACCEPT
-    iptables -A INPUT -p tcp -s 52.15.118.168 --dport 443 -j ACCEPT
-    ```
-
-    ```nginx
-    # Example Nginx configuration
-    location /webhooks/tesote {
-        allow 3.134.238.10;
-        allow 3.129.111.220;
-        allow 52.15.118.168;
-        deny all;
-        
-        # Your webhook handler
-        proxy_pass http://your-app-backend;
-    }
-    ```
-
-    ```apache
-    # Example Apache .htaccess
-    <RequireAll>
-        Require ip 3.134.238.10
-        Require ip 3.129.111.220
-        Require ip 52.15.118.168
-    </RequireAll>
-    ```
-
-    ### Security Notes:
-    - **HTTPS Only**: All webhook deliveries use HTTPS (port 443)
-    - **Timeout**: Tesote waits up to 10 seconds for your response
-    - **Retries**: Failed deliveries are retried up to 5 times with exponential backoff (30s, 2m, 8m, 30m, 2h)
-    - **IP Stability**: These IP addresses are stable but may change with advance notice
 
     ## Webhook Security & Verification
     All webhook event payloads include HMAC-SHA256 signatures for security verification:
 
     ### Webhook Headers
     Each webhook request includes these headers:
+    - `User-Agent`: always `Tesote-Webhooks/1.0`. If your firewall or bot protection challenges or blocks our requests, allow this value on your webhook path. Anybody can send it, so keep verifying the signature
     - `X-Tesote-Webhook-Signature`: HMAC-SHA256 signature for verification
     - `X-Tesote-Webhook-Timestamp`: Unix timestamp when the webhook was sent
     - `X-Tesote-Webhook-Id`: Unique delivery ID for idempotency
@@ -649,14 +594,14 @@ info:
     def verify_webhook_signature(payload, signature, timestamp, secret):
         # Create the signed payload: timestamp.payload
         signed_payload = f"{timestamp}.{payload}"
-        
+
         # Calculate HMAC signature
         calculated_signature = hmac.new(
             secret.encode('utf-8'),
             signed_payload.encode('utf-8'),
             hashlib.sha256
         ).hexdigest()
-        
+
         # Compare signatures securely
         return hmac.compare_digest(signature, calculated_signature)
 
@@ -665,7 +610,7 @@ info:
     signature = request.headers['X-Tesote-Webhook-Signature']
     timestamp = request.headers['X-Tesote-Webhook-Timestamp']
     payload = request.body
-    
+
     if verify_webhook_signature(payload, signature, timestamp, webhook_secret):
         # Process the webhook payload
         process_tesote_webhook(payload)
@@ -676,11 +621,11 @@ info:
 
     ### Security Best Practices:
     - **Always verify signatures** before processing webhook payloads using the timestamp + payload method
-    - **Use HTTPS endpoints** - Tesote only delivers to secure endpoints
-    - **Whitelist IP addresses** - Restrict access to Tesote's webhook delivery IPs (listed above)
+    - **Use HTTPS endpoints** - a new subscription must use https
+    - **Do not allow-list by source IP** - Tesote's webhook egress IPs are not fixed and are not published; allow the `User-Agent` through your firewall and trust the signature
     - **Implement idempotency** - Use the `X-Tesote-Webhook-Id` header to handle duplicate deliveries
     - **Return proper HTTP codes** - 200 for success, 4xx/5xx for failures (triggers retry)
-    - **Respond quickly** - Tesote waits up to 10 seconds for responses before timing out
+    - **Respond quickly** - Tesote waits up to 10 seconds for responses before timing out, and hangs up on one whose headers go past 256 KB; both are retried
 
     Configure webhooks through your Tesote Dashboard to receive instant notifications when your data changes.
 
@@ -698,7 +643,6 @@ info:
     4. **Set up webhook subscriptions** using the detailed UI guide below:
        - Configure webhook event handling (POST requests)
        - Verify HMAC signatures for security
-       - Whitelist Tesote's webhook delivery IP addresses
     5. Start using enhanced sync endpoints for optimal performance
     6. Monitor enhanced rate limits and performance metrics in the dashboard
 
@@ -724,11 +668,11 @@ info:
        - Fill out the webhook subscription form with your production webhook URL and select the events you want to receive
 
     ### Step 3: Update API Endpoints
-    Change your base URL from development to production:
+    Change your base URL from demo to production:
 
-    **Development Environment:**
+    **Demo Environment:**
     ```
-    https://staging.tesote.com/api/v2
+    https://demo.tesote.com/api/v2
     ```
 
     **Production Environment:**
@@ -746,8 +690,8 @@ info:
 servers:
   - url: https://equipo.tesote.com/api/v2
     description: Production API server
-  - url: https://staging.tesote.com/api/v2
-    description: Testing API server
+  - url: https://demo.tesote.com/api/v2
+    description: Demo API server
 
 paths:
   /accounts:
@@ -773,7 +717,7 @@ paths:
 
         cURL example:
         ```bash
-        curl -X GET 'https://staging.tesote.com/api/v2/accounts?limit=50' \
+        curl -X GET 'https://demo.tesote.com/api/v2/accounts?limit=50' \
           -H 'Content-Type: application/json' \
           -H 'Authorization: Bearer YOUR_TOKEN_HERE'
         ```
@@ -805,6 +749,10 @@ paths:
               schema:
                 type: object
                 properties:
+                  total:
+                    type: integer
+                    description: Accounts matching the query, the same number as `pagination.total_count`.
+                    example: 147
                   accounts:
                     type: array
                     items:
@@ -846,7 +794,7 @@ paths:
 
         **cURL**
         ```bash
-        curl -X GET "https://staging.tesote.com/api/v2/accounts/ACCOUNT_ID" \
+        curl -X GET "https://demo.tesote.com/api/v2/accounts/ACCOUNT_ID" \
              -H "Authorization: Bearer <TOKEN>"
         ```
       parameters:
@@ -877,20 +825,19 @@ paths:
 
   /status:
     get:
-      summary: Enhanced API Status Check
+      summary: API Status Check
       description: |
-        Enhanced status endpoint with detailed system information and API version details.
+        Whether the API is up, and whether the token sent is one it recognizes. Takes no authentication
+        and carries no rate limit.
 
         **cURL**
         ```bash
-        curl -X GET 'https://staging.tesote.com/api/v2/status' \
+        curl -X GET 'https://demo.tesote.com/api/v2/status' \
           -H 'Authorization: Bearer YOUR_TOKEN_HERE'
         ```
-      security:
-        - bearerAuth: []
       responses:
         '200':
-          description: Enhanced status information
+          description: Status
           content:
             application/json:
               schema:
@@ -899,87 +846,60 @@ paths:
                   status:
                     type: string
                     example: "ok"
-                  version:
-                    type: string
-                    example: "2.0.0"
                   authenticated:
                     type: boolean
                     example: true
-                  client_info:
-                    type: object
-                    properties:
-                      id:
-                        type: string
-                        example: "12650aab-18fb-4bc3-b1d4-6264fcbcb755"
-                      tier:
-                        type: string
-                        enum: [standard, premium, enterprise]
-                        example: "premium"
-                      rate_limit_quota:
-                        type: integer
-                        example: 500
-                  system_info:
-                    type: object
-                    properties:
-                      uptime:
-                        type: string
-                        example: "99.99%"
-                      response_time_avg:
-                        type: string
-                        example: "45ms"
 
   /whoami:
     get:
-      summary: Current User Information
+      summary: Current Client Information
       description: |
-        Returns information about the authenticated API client/user.
+        Who the token sent belongs to.
 
         **cURL**
         ```bash
-        curl -X GET 'https://staging.tesote.com/api/v2/whoami' \
+        curl -X GET 'https://demo.tesote.com/api/v2/whoami' \
           -H 'Authorization: Bearer YOUR_TOKEN_HERE'
         ```
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: Current user information
+          description: The client
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  id:
-                    type: string
-                    format: uuid
-                    example: "12650aab-18fb-4bc3-b1d4-6264fcbcb755"
-                  workspace_id:
-                    type: string
-                    format: uuid
-                    example: "987654ab-cdef-4567-89ab-cdef12345678"
-                  workspace_name:
-                    type: string
-                    example: "Acme Corporation"
-                  api_key_name:
-                    type: string
-                    example: "Production API Key"
-                  permissions:
-                    type: array
-                    items:
-                      type: string
-                    example: ["accounts.read", "transactions.read", "transactions.sync"]
+                  client:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                        example: "12650aab-18fb-4bc3-b1d4-6264fcbcb755"
+                      name:
+                        type: string
+                        example: "Acme Corporation"
+                      type:
+                        type: string
+                        enum: [workspace, user]
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /accounts/{accountId}/transactions:
     get:
       summary: List Account Transactions
       description: |
-        Returns a paginated list of transactions for a specific account with optional date filtering.
+        Returns a paginated list of transactions for a specific account, with optional date,
+        free-text (`q`), reference, status, amount, direction, category and counterparty filters.
+        The filters are the ones `/transactions/search` takes, applied within this account.
 
         **cURL**
         ```bash
-        curl -X GET 'https://staging.tesote.com/api/v2/accounts/ACCOUNT_ID/transactions?start_date=2024-12-01&end_date=2024-12-31' \
+        curl -X GET 'https://demo.tesote.com/api/v2/accounts/ACCOUNT_ID/transactions?start_date=2024-12-01&end_date=2024-12-31' \
           -H 'Authorization: Bearer YOUR_TOKEN_HERE'
         ```
       parameters:
@@ -1006,25 +926,164 @@ paths:
             type: string
             format: date
             example: "2024-12-31"
+        - name: updated_after
+          in: query
+          description: |
+            Only transactions **changed** at or after this timestamp, by our record time rather than by
+            transaction date. This is the cursor-free way to catch up: it returns movements we created
+            *and* movements we modified since then — including a `pending → completed` change when the
+            bank posts the movement — so a daily sweep with `updated_after` verifies the feed without
+            touching any cursor. Aging alone does not change whether a transaction matches: passing
+            the 7-day settlement horizon is a display rule that changes nothing, so a movement matches
+            when it changed after this timestamp, whatever its age (see Transaction Lifecycle).
+          required: false
+          schema:
+            type: string
+            format: date-time
+          example: "2026-08-18T00:00:00Z"
+        - name: created_after
+          in: query
+          description: Only transactions first recorded by us at or after this timestamp.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: transaction_date_after
+          in: query
+          description: |
+            Only transactions dated on or after this date. `start_date` / `end_date` cover the same
+            ground as an inclusive pair; these two allow an open-ended bound.
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: transaction_date_before
+          in: query
+          description: Only transactions dated on or before this date.
+          required: false
+          schema:
+            type: string
+            format: date
         - name: transactions_after_id
           in: query
-          type: string
-          nullable: true
-          description: Transactions after this ID will be included in the response.
+          description: |
+            Transactions after this ID, ordered by transaction_date, created_at, and ID. Send the
+            `after_id` of the previous response. The ID must be a transaction of this account (an ID of
+            another account answers 422); it need not still match the filters, so a row whose status or
+            text changed since its page was served still continues the walk.
+          required: false
+          schema:
+            type: ["string", "null"]
         - name: transactions_before_id
           in: query
-          type: string
-          nullable: true
-          description: Transactions before this ID will be included in the response.
+          description: |
+            Transactions before this ID, nearest first (newest to oldest). Send the `before_id` of the
+            previous response.
+          required: false
+          schema:
+            type: ["string", "null"]
         - name: per_page
           in: query
-          description: Number of items per page
+          description: Number of items per page (default 50, maximum 1000)
           required: false
           schema:
             type: integer
             minimum: 1
-            maximum: 100
+            maximum: 1000
             default: 50
+        - name: q
+          in: query
+          description: >-
+            Free-text search within this account, the same matching as `q` on
+            `/transactions/search`: a case-insensitive substring of `description`,
+            `description_2`, `reference_code`, the bank's own reference
+            (`data.external_service_id`) or the counterparty name. `description` and
+            `description_2` also match ignoring `-`, `.` and spaces. `%` and `_` are literal.
+          required: false
+          schema:
+            type: string
+        - name: external_service_id
+          in: query
+          description: >-
+            Exact match on the bank's own reference for a movement (`data.external_service_id`).
+            Same semantics and caveats as `external_service_id` on `/transactions/search`; for a
+            partial reference use `q`.
+          required: false
+          schema:
+            type: string
+        - name: reference_code
+          in: query
+          description: >-
+            Case-insensitive partial match on `reference_code`, an optional second reference
+            only some banks fill (for BNC it is `referencia2`). It is NOT the bank reference
+            (`external_service_id`), and it is empty for many banks.
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: >-
+            Filter by transaction status, as the `status` field reads: a pending bank movement more
+            than 7 days old is `completed` (see Transaction Lifecycle). An unrecognised status
+            returns 400 `INVALID_STATUS`.
+          required: false
+          schema:
+            type: string
+            enum:
+              - draft
+              - pending
+              - completed
+              - failed
+              - ready_to_be_processed
+              - created
+              - created_in_external_service
+        - name: amount
+          in: query
+          description: >-
+            Exact SIGNED amount in MAJOR units (debits negative). Non-numeric values are read as 0.
+          required: false
+          schema:
+            type: string
+        - name: amount_min
+          in: query
+          description: Lower bound (inclusive) on the signed amount in MAJOR units.
+          required: false
+          schema:
+            type: string
+        - name: amount_max
+          in: query
+          description: Upper bound (inclusive) on the signed amount in MAJOR units.
+          required: false
+          schema:
+            type: string
+        - name: type
+          in: query
+          description: >-
+            `credit`/`credits` selects positive amounts, `debit`/`debits` negative ones,
+            case-insensitive. On this endpoint an unrecognised value is ignored (no filter);
+            `/transactions/search` rejects it with 422.
+          required: false
+          schema:
+            type: string
+            enum:
+              - credit
+              - credits
+              - debit
+              - debits
+        - name: category_id
+          in: query
+          description: Only movements tagged with this category UUID.
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: counterparty_id
+          in: query
+          description: Only movements of this counterparty UUID.
+          required: false
+          schema:
+            type: string
+            format: uuid
       security:
         - bearerAuth: []
       responses:
@@ -1035,6 +1094,19 @@ paths:
               schema:
                 type: object
                 properties:
+                  total:
+                    type: integer
+                    description: >-
+                      Number of transactions matching the query, capped at 10000. When more
+                      match, this is that cap — a lower bound on the filtered set, not its
+                      exact size — and `total_capped` is true.
+                    example: 3
+                  total_capped:
+                    type: boolean
+                    description: >-
+                      True when the filtered set was larger than 10000 and `total` is the cap
+                      (a lower bound); false when `total` is the exact count.
+                    example: false
                   transactions:
                     type: array
                     items:
@@ -1049,10 +1121,14 @@ paths:
                         type: integer
                         example: 50
                       after_id:
-                        type: uuid
+                        type: string
+                        format: uuid
+                        description: The newest transaction in this page, whichever way the page was walked.
                         example: '4534f415-6013-42ce-89a8-3b44c67b0a2a'
                       before_id:
-                        type: uuid
+                        type: string
+                        format: uuid
+                        description: The oldest transaction in this page, whichever way the page was walked.
                         example: '56bc7ac6-7bcb-4269-b7e5-0190acdf0a81'
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -1060,7 +1136,29 @@ paths:
           $ref: '#/components/responses/NotFound'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '422':
+          description: An unreadable date, or a `transactions_after_id` or `transactions_before_id` that is no transaction of this account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: |
+            `QUERY_TIMEOUT` — the listing ran past the database time limit. `q` is a substring match: one
+            shorter than three characters, or an `updated_after`, with no date window reads the whole
+            account. Narrow it with `start_date`/`end_date` or a longer `q` and retry. Retrying the same
+            request unchanged is unlikely to help. Never cacheable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                queryTimeout:
+                  value:
+                    error: "The listing took too long to run. Narrow it with start_date/end_date or a longer q and retry."
+                    error_code: "QUERY_TIMEOUT"
 
+  /accounts/{accountId}/transactions/sync:
     post:
       summary: Sync Account Transactions
       description: |
@@ -1077,7 +1175,7 @@ paths:
         ## Usage
         **cURL Example**
         ```bash
-        curl -X POST "https://staging.tesote.com/api/v2/accounts/{accountId}/transactions/sync" \
+        curl -X POST "https://demo.tesote.com/api/v2/accounts/{accountId}/transactions/sync" \
              -H "Authorization: Bearer <TOKEN>" \
              -H "Content-Type: application/json" \
              -d '{"cursor": "now", "count": 100}'
@@ -1087,6 +1185,31 @@ paths:
         - Use `cursor: "now"` for initial sync or most recent data
         - Use the `next_cursor` UUID from the response for subsequent calls
         - Omit cursor to start from the beginning
+        - Keep calling while `has_more` is `true`, within the same polling cycle — a cycle that
+          stops mid-backlog leaves the rest of the backlog undelivered until the next cycle
+
+        ## Delivery guarantees
+        - **At-least-once.** Re-presenting a cursor re-serves the same page: pages are never
+          consumed or marked delivered, and a response you did not receive is not lost. Clients
+          must de-duplicate by `transaction_id`.
+        - **Store the cursor yourself and always send it back.** If you omit `cursor` (or send
+          `"now"`) we resume from a position stored per API key, which advances as we serve each
+          response — so a response your side never processed is skipped on that path. The
+          response reports which position was used (`cursor_used`, `cursor_resolved_from`).
+        - **A new API key starts from the window anchor**, not from the previous key's position:
+          sharing one account across two keys means each key keeps its own cursor.
+        - **`count` limits change events, not transactions.** One transaction can carry several
+          events in a page (created then updated), so a page of 100 events can yield fewer than
+          100 records in `added` + `modified`.
+        - **15-day window.** Without historical sync enabled, cursors older than 15 days are
+          rejected with `403`; use `GET /accounts/{accountId}/transactions?start_date=&end_date=`
+          to backfill older ranges.
+        - **`pending` → `completed` arrives as a `modified` event** when the bank posts the
+          movement, which is typically 1–3 days after it first appears. `pending` here is the
+          bank's own fact: the 7-day settlement horizon does not apply to this feed, so a movement
+          the bank never posts stays `pending: true`. Store `pending` from this feed, and read
+          `status` from `GET /transactions/{id}` or the account list, where the horizon applies
+          (see Transaction Lifecycle).
       parameters:
         - name: accountId
           in: path
@@ -1138,23 +1261,44 @@ paths:
                       $ref: '#/components/schemas/SyncTransaction'
                   removed:
                     type: array
-                    description: Transaction IDs that have been removed
+                    description: Transactions that have been removed, by ID
                     items:
                       type: object
+                      required: [transaction_id, account_id]
                       properties:
                         transaction_id:
                           type: string
                           format: uuid
                           example: "ff8c37c0-b538-4074-936c-bca2943a9773"
+                        account_id:
+                          type: string
+                          format: uuid
+                          example: "987654ab-cdef-4567-89ab-cdef12345678"
                   next_cursor:
                     type: string
-                    nullable: true
-                    description: Cursor UUID for the next sync request. Pass this value as the cursor parameter in your next API call to continue pagination.
+                    description: |
+                      Cursor UUID to send on your next call. Present on every `200`: when there is
+                      nothing new it echoes the position this response was served from, so you always
+                      have a position to store and re-present.
                     example: "497f6eca-6276-4993-bfeb-53cbbbba6f08"
                   has_more:
                     type: boolean
                     description: Whether there are more transactions to sync
                     example: false
+                  cursor_used:
+                    type: ["string", "null"]
+                    description: The cursor position this response was actually served from.
+                    example: "497f6eca-6276-4993-bfeb-53cbbbba6f08"
+                  cursor_resolved_from:
+                    type: string
+                    enum: [explicit, stored, window_anchor, beginning]
+                    description: |
+                      How that position was determined:
+                      * `explicit` — the cursor you sent
+                      * `stored` — our per-API-key resume position (used when you omit the cursor or send `"now"`)
+                      * `window_anchor` — the oldest audit inside the 15-day window
+                      * `beginning` — unbounded history (workspaces with historical sync enabled)
+                    example: explicit
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1165,10 +1309,259 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '429':
           $ref: '#/components/responses/RateLimited'
+
+  /accounts/{accountId}/sync:
+    post:
+      summary: Start a Bank Sync for an Account
+      description: |
+        Starts a sync of the bank connection that **feeds** the account's movements, and answers
+        immediately with a sync session to poll.
+
+        **Which connection is synced.** Not necessarily the connection the account was first created
+        under: when an account's movements arrive through the bank's official API (a migrated
+        account), the API connection is synced, never the website login. When no connection feeds the
+        account's movements but one still feeds its balance, that connection syncs balances only.
+
+        **Balance from a separate connection.** Some accounts take their movements from the bank's
+        official API and their current balance from the direct connection to the bank (the API only
+        reports the previous day's closing balance). For those, the direct connection is also started,
+        balances only, and `balance_sync` says what happened to it — on every answer from this
+        endpoint, the 409, 429, 500 and 503 included, since it is started whatever the API sync answers. It needs the code the bank sends by
+        SMS, so the balance can arrive minutes after the movements. It runs at most once an hour.
+
+        **Rate limit.** At most one sync per connection per hour, whoever started the previous one
+        (a schedule, the web app or the API) — `429 SYNC_RATE_LIMIT_EXCEEDED` with `retry_after`.
+
+        Poll the returned `sync_session_id` with
+        `GET /accounts/{accountId}/sync_sessions/{sessionId}`.
+
+        **cURL**
+        ```bash
+        curl -X POST 'https://demo.tesote.com/api/v2/accounts/ACCOUNT_ID/sync' \
+          -H 'Authorization: Bearer YOUR_TOKEN_HERE'
+        ```
+      parameters:
+        - name: accountId
+          in: path
+          description: UUID of the account.
+          required: true
+          schema:
+            type: string
+            format: uuid
+      security:
+        - bearerAuth: []
+      responses:
+        '202':
+          description: Sync queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Sync started"
+                  sync_session_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    example: "pending"
+                  started_at:
+                    type: string
+                    format: date-time
+                  balance_sync:
+                    $ref: '#/components/schemas/BalanceSync'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The API key is not scoped to this account (`FORBIDDEN_ACCOUNT_SCOPE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: |
+            `ACCOUNT_NOT_FOUND` — no active account with this id in the key's workspace.
+            `BANK_CONNECTION_NOT_FOUND` — no live connection feeds the account; `reason` is `manual`
+            (the account has no connection) or `no_feed` (every connection linked to it was removed).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncErrorResponse'
+              examples:
+                noConnection:
+                  value:
+                    error: "Bank connection not found for this account"
+                    error_code: "BANK_CONNECTION_NOT_FOUND"
+                    reason: "no_feed"
+        '409':
+          description: |
+            `SYNC_IN_PROGRESS` — a sync of the connection is already pending, started or queued, so
+            nothing new was queued. `current_session_id` is the running session when one exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Sync already in progress"
+                  error_code:
+                    type: string
+                    example: "SYNC_IN_PROGRESS"
+                  current_session_id:
+                    type: ["string", "null"]
+                    format: uuid
+                  balance_sync:
+                    $ref: '#/components/schemas/BalanceSync'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: |
+            `ACCOUNT_NOT_SYNCABLE` — the account is updated manually; there is nothing to sync.
+            `reason` is `manual`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncErrorResponse'
+              examples:
+                manual:
+                  value:
+                    error: "This account is updated manually and cannot be synced"
+                    error_code: "ACCOUNT_NOT_SYNCABLE"
+                    reason: "manual"
+        '429':
+          description: |
+            `SYNC_RATE_LIMIT_EXCEEDED` — the connection synced less than an hour ago; retry after
+            `retry_after` seconds. (`RATE_LIMIT_EXCEEDED` is the per-key request limit.)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RateLimitErrorResponse'
+        '500':
+          description: '`INTERNAL_ERROR` — the sync could not be queued; retry.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: '`BANK_UNDER_MAINTENANCE` — the bank is under maintenance; retry later.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts/{accountId}/sync_sessions:
+    get:
+      summary: List an Account's Sync Sessions
+      description: |
+        Sync sessions, newest first, of every connection that serves the account — the connection
+        it was created under and any connection linked to it (for example the bank API connection
+        that feeds a migrated account). Session counts cover the whole connection run.
+
+        **cURL**
+        ```bash
+        curl -X GET 'https://demo.tesote.com/api/v2/accounts/ACCOUNT_ID/sync_sessions?limit=10' \
+          -H 'Authorization: Bearer YOUR_TOKEN_HERE'
+        ```
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "completed"
+        - name: limit
+          in: query
+          description: At most 100; a larger value is served as 100. Anything but a whole number of at least 1 is a 422 `INVALID_LIMIT`.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          description: Anything but a whole number of at least 0 is a 422 `INVALID_LIMIT`.
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Sync sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SyncSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{accountId}/sync_sessions/{sessionId}:
+    get:
+      summary: Get a Sync Session
+      description: |
+        One sync session of a connection that serves the account — including the session id
+        `POST /accounts/{accountId}/sync` returned. `SYNC_SESSION_NOT_FOUND` otherwise.
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The sync session
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SyncSession'
+                  - type: object
+                    properties:
+                      accounts_count:
+                        type: integer
+                        description: Omitted, like the other null keys, when the session counted no accounts.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /transactions/sync:
     post:
@@ -1230,23 +1623,44 @@ paths:
                       $ref: '#/components/schemas/SyncTransaction'
                   removed:
                     type: array
-                    description: Transaction IDs that have been removed
+                    description: Transactions that have been removed, by ID
                     items:
                       type: object
+                      required: [transaction_id, account_id]
                       properties:
                         transaction_id:
                           type: string
                           format: uuid
                           example: "ff8c37c0-b538-4074-936c-bca2943a9773"
+                        account_id:
+                          type: string
+                          format: uuid
+                          example: "987654ab-cdef-4567-89ab-cdef12345678"
                   next_cursor:
                     type: string
-                    nullable: true
-                    description: Cursor UUID for the next sync request. Pass this value as the cursor parameter in your next API call to continue pagination.
+                    description: |
+                      Cursor UUID to send on your next call. Present on every `200`: when there is
+                      nothing new it echoes the position this response was served from, so you always
+                      have a position to store and re-present.
                     example: "497f6eca-6276-4993-bfeb-53cbbbba6f08"
                   has_more:
                     type: boolean
                     description: Whether there are more transactions to sync
                     example: false
+                  cursor_used:
+                    type: ["string", "null"]
+                    description: The cursor position this response was actually served from.
+                    example: "497f6eca-6276-4993-bfeb-53cbbbba6f08"
+                  cursor_resolved_from:
+                    type: string
+                    enum: [explicit, stored, window_anchor, beginning]
+                    description: |
+                      How that position was determined:
+                      * `explicit` — the cursor you sent
+                      * `stored` — our per-API-key resume position (used when you omit the cursor or send `"now"`)
+                      * `window_anchor` — the oldest audit inside the 15-day window
+                      * `beginning` — unbounded history (workspaces with historical sync enabled)
+                    example: explicit
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1255,10 +1669,687 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '429':
           $ref: '#/components/responses/RateLimited'
+
+  /accounts/{accountId}/transactions/export:
+    get:
+      summary: Export an Account's Transactions
+      description: |
+        The account's kept transactions as a CSV or JSON attachment, newest first, at most 10,000 rows.
+        CSV responses omit the UTF-8 byte order mark by default; use `bom=true` to include it.
+        Past that the export stops at the newest 10,000: narrow the dates to reach older rows. Takes the
+        same filters as `GET /accounts/{accountId}/transactions`, plus `start_date` and `end_date`, either
+        or both, inclusive.
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [csv, json]
+            default: csv
+        - name: bom
+          in: query
+          required: false
+          description: Include a UTF-8 byte order mark in CSV output when true. Ignored for JSON.
+          schema:
+            type: boolean
+            default: false
+        - name: start_date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: end_date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The attachment.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    date:
+                      type: string
+                      format: date
+                    description:
+                      type: ["string", "null"]
+                    amount:
+                      type: number
+                      description: Signed, in major units.
+                      example: -10.5
+                    currency:
+                      type: string
+                    status:
+                      type: string
+                    counterparty:
+                      type: ["string", "null"]
+                    categories:
+                      type: array
+                      items:
+                        type: string
+                    reference_code:
+                      type: ["string", "null"]
+                    created_at:
+                      type: string
+                      format: date-time
+            text/csv:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The API key is not scoped to this account (`FORBIDDEN_ACCOUNT_SCOPE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "`ACCOUNT_NOT_FOUND`: no active account with this id in the key's workspace."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: A `format` other than csv or json, or an unreadable date.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /transactions/bulk:
+    post:
+      summary: Fetch Transactions for Several Accounts
+      description: |
+        One page of kept transactions per account, for up to 100 accounts of the key's workspace. An id
+        the key cannot reach is left out of `results`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_ids]
+              properties:
+                account_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: string
+                    format: uuid
+                page:
+                  type: integer
+                  minimum: 1
+                  default: 1
+                per_page:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+                  default: 50
+                start_date:
+                  type: string
+                  format: date
+                end_date:
+                  type: string
+                  format: date
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: One entry per account found.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        account_id:
+                          type: string
+                          format: uuid
+                        total:
+                          type: integer
+                          description: >-
+                            Rows on this page; `pagination.total_count` is the account's total,
+                            capped at 10000 — a lower bound on larger sets, not the exact count.
+                        transactions:
+                          type: array
+                          description: Without `running_balance_cents`, which this endpoint never sends.
+                          items:
+                            $ref: '#/components/schemas/TransactionV2'
+                        pagination:
+                          type: object
+                          properties:
+                            current_page:
+                              type: integer
+                            per_page:
+                              type: integer
+                            total_pages:
+                              type: integer
+                            total_count:
+                              type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: "`account_ids` is not a non-empty array of id strings, or holds more than 100."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /intercompany_transfers:
+    get:
+      summary: List Intercompany Transfers
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            maximum: 100
+            default: 25
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: direction
+          in: query
+          required: false
+          schema:
+            type: string
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The workspace's kept transfers, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  intercompany_transfers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IntercompanyTransfer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          description: A page past what can be served, or a `status` or `direction` that is an object.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      summary: Mark a Transaction as an Intercompany Transfer
+      description: Two-sided with `counterpart_tesote_transaction_id`, one-sided with at least one counterpart descriptor.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [primary_tesote_transaction_id]
+              properties:
+                primary_tesote_transaction_id:
+                  type: string
+                  format: uuid
+                counterpart_tesote_transaction_id:
+                  type: string
+                  format: uuid
+                counterpart_label:
+                  type: string
+                counterpart_bank_name:
+                  type: string
+                counterpart_account_identifier:
+                  type: string
+                notes:
+                  type: string
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntercompanyTransfer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The API key is not scoped to one of the accounts (`FORBIDDEN_ACCOUNT_SCOPE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: A transaction id that is not one transaction of this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The transaction is already marked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /intercompany_transfers/{transferId}:
+    parameters:
+      - name: transferId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get an Intercompany Transfer
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The transfer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntercompanyTransfer'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: "`INTERCOMPANY_TRANSFER_NOT_FOUND`"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Delete an Intercompany Transfer
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: "`INTERCOMPANY_TRANSFER_NOT_FOUND`"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /transactions/search:
+    get:
+      summary: Search Transactions
+      description: |
+        Search transactions across accounts. `q` is the same free-text search as the
+        Transacciones page in the app (description, description_2, reference_code and the
+        bank reference) plus the counterparty name; the other parameters narrow by field.
+
+        Filters combine with AND. At least one search parameter (`q`, `external_service_id`,
+        or another filter) is required. A request with no parameters returns 422 `INVALID_QUERY`.
+        No match returns 200 with `"transactions": []`.
+
+        Results are ordered by `transaction_date` ascending.
+
+        Only active accounts are searched. Archived or sync-disabled accounts are left out
+        without notice.
+
+        **cURL — free-text search**
+        ```bash
+        curl -X GET 'https://demo.tesote.com/api/v2/transactions/search?q=payment&page=1&per_page=50' \
+          -H 'Authorization: Bearer YOUR_TOKEN_HERE'
+        ```
+
+        **cURL — lookup by bank reference**
+        ```bash
+        curl -X GET 'https://demo.tesote.com/api/v2/transactions/search?external_service_id=BANK-REF-123' \
+          -H 'Authorization: Bearer YOUR_TOKEN_HERE'
+        ```
+
+        **cURL — validate a payment** (match by reference + amount + direction + date window + account)
+        ```bash
+        curl -X GET 'https://demo.tesote.com/api/v2/transactions/search?external_service_id=REF-001&amount=150.00&type=credit&transaction_date_after=2024-12-01&transaction_date_before=2024-12-31&tesote_account_id=00000000-0000-0000-0000-000000000001' \
+          -H 'Authorization: Bearer YOUR_TOKEN_HERE'
+        ```
+      parameters:
+        - name: q
+          in: query
+          description: >-
+            Free-text search, the same search as the Transacciones page in the app, plus the
+            counterparty name. Matches a case-insensitive substring of `description`,
+            `description_2`, `reference_code`, the bank's own reference
+            (`data.external_service_id`, "Referencia" in the app) or the counterparty name.
+            `description` and `description_2` also match ignoring `-`, `.` and spaces, so
+            `J012345678` finds `J-012345678`. `%` and `_` are literal characters, not wildcards.
+            Part of a bank reference is enough (e.g. its last digits); for an exact reference
+            lookup use `external_service_id`.
+            Maximum 500 characters — above that the API returns 422 `INVALID_QUERY`.
+            Optional when another filter (e.g. `external_service_id`) is present.
+          required: false
+          schema:
+            type: string
+            maxLength: 500
+        - name: external_service_id
+          in: query
+          description: >-
+            Exact-match filter on the bank's own reference for a movement (the value returned
+            in `data.external_service_id` on each transaction). This is NOT the same as
+            `reference_code` — for BNC, `external_service_id` comes from `referencia1` and
+            `reference_code` from `referencia2`. A partial value returns nothing; the match
+            is exact.
+
+            The reference is stored exactly as the bank sends it. Tesote does not normalize
+            it — length, shape, and padding vary by bank, and it may contain letters.
+
+            The same bank can send references with and without leading zeros (for example
+            zero-padded to 10 digits, or not). Some movements carry an all-zeros placeholder
+            (`0`, `000000000`) that is never replaced. It is not unique within an account:
+            a fee can share its original movement's reference. It can be null.
+
+            Recommendation: match on `external_service_id` + `amount` + `type` + date window
+            + `tesote_account_id`, never on the reference alone.
+          required: false
+          schema:
+            type: string
+        - name: reference_code
+          in: query
+          description: >-
+            Case-insensitive partial match on `tesote_transactions.reference_code`.
+            This is a DIFFERENT bank reference from `external_service_id` — for BNC,
+            `reference_code` comes from `referencia2`, while `external_service_id` comes
+            from `referencia1`. Use `external_service_id` to look up a transaction by the
+            bank's primary movement reference.
+          required: false
+          schema:
+            type: string
+        - name: tesote_account_id
+          in: query
+          description: >-
+            Filter by one or more Tesote account IDs. Can be a single UUID or
+            multiple UUIDs. An unknown, foreign, archived, or sync-disabled
+            account ID returns 200 with an empty list, not an error.
+          required: false
+          schema:
+            oneOf:
+              - type: string
+                format: uuid
+              - type: array
+                items:
+                  type: string
+                  format: uuid
+          style: form
+          explode: true
+        - name: status
+          in: query
+          description: >
+            Filter by transaction status, as the `status` field reads: a pending
+            bank movement more than 7 days old is `completed` (see Transaction
+            Lifecycle). Must be one of the listed values — an unrecognised
+            status returns 400 INVALID_STATUS rather than silently returning
+            unfiltered results.
+          required: false
+          schema:
+            type: string
+            enum:
+              - draft
+              - pending
+              - completed
+              - failed
+              - ready_to_be_processed
+              - created
+              - created_in_external_service
+        - name: amount
+          in: query
+          description: >-
+            Exact amount in MAJOR units (e.g. `8.20`, not cents). SIGNED:
+            debits are negative (`-125.00`). Non-numeric values are read as 0;
+            no error is returned.
+          required: false
+          schema:
+            type: string
+        - name: amount_min
+          in: query
+          description: >-
+            Lower bound (inclusive) on the signed amount in MAJOR units.
+            Non-numeric values are read as 0; no error is returned.
+          required: false
+          schema:
+            type: string
+        - name: amount_max
+          in: query
+          description: >-
+            Upper bound (inclusive) on the signed amount in MAJOR units.
+            `amount_max=200` also matches a -500 debit (signed comparison).
+            Non-numeric values are read as 0; no error is returned.
+          required: false
+          schema:
+            type: string
+        - name: type
+          in: query
+          description: >-
+            Filter by transaction direction. `credit` (or `credits`) selects
+            positive amounts, `debit` (or `debits`) selects negative amounts.
+            Case-insensitive. An unrecognised value returns 422 `INVALID_QUERY`.
+          required: false
+          schema:
+            type: string
+            enum:
+              - credit
+              - credits
+              - debit
+              - debits
+        - name: transaction_date_after
+          in: query
+          description: >-
+            Inclusive lower bound on `transaction_date` (`YYYY-MM-DD`).
+            An invalid date returns 400 `INVALID_DATE_RANGE` with the
+            offending `parameter` name in the response body.
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: transaction_date_before
+          in: query
+          description: >-
+            Inclusive upper bound on `transaction_date` (`YYYY-MM-DD`).
+            An invalid date returns 400 `INVALID_DATE_RANGE`.
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: created_after
+          in: query
+          description: >-
+            Inclusive lower bound (`>=`) on when the movement reached
+            Tesote (`created_at`). Accepts date-time (`YYYY-MM-DDTHH:MM:SSZ`).
+            An invalid value returns 400 `INVALID_DATE_RANGE`.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: updated_after
+          in: query
+          description: >-
+            Inclusive lower bound (`>=`) on the last change in Tesote
+            (`updated_at`). Accepts date-time (`YYYY-MM-DDTHH:MM:SSZ`).
+            An invalid value returns 400 `INVALID_DATE_RANGE`.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: category_id
+          in: query
+          description: >-
+            Filter by category UUID — only movements tagged with that category
+            are returned. An unknown or non-UUID value returns 200 with an empty
+            list, not an error.
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: counterparty_id
+          in: query
+          description: >-
+            Filter by counterparty UUID — only movements of that counterparty
+            are returned. An unknown or non-UUID value returns 200 with an empty
+            list, not an error.
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: start_date
+          in: query
+          description: >-
+            Inclusive lower bound on `transaction_date` (`YYYY-MM-DD`).
+            Part of the pagination date window — `start_date` and `end_date`
+            must be sent together. They do NOT count as a search filter:
+            sending one without the other returns 422 `INVALID_QUERY`. If
+            `start_date` is after `end_date` the API returns 422
+            `INVALID_DATE_RANGE`.
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: end_date
+          in: query
+          description: >-
+            Inclusive upper bound on `transaction_date` (`YYYY-MM-DD`).
+            Part of the pagination date window — `start_date` and `end_date`
+            must be sent together. They do NOT count as a search filter:
+            sending one without the other returns 422 `INVALID_QUERY`. If
+            `start_date` is after `end_date` the API returns 422
+            `INVALID_DATE_RANGE`.
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: page
+          in: query
+          description: Page number for pagination (default is 1). Pages are 1-based; a page below 1 is rejected.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: per_page
+          in: query
+          description: >-
+            Number of transactions to return per page (default is 50, maximum is 250).
+            Above 250 is silently clamped to 250. Below 1 returns 422.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 50
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Search results with pagination
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transactions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TransactionV2'
+                  pagination:
+                    type: object
+                    properties:
+                      page:
+                        type: integer
+                        example: 1
+                      per_page:
+                        type: integer
+                        example: 50
+                      total_pages:
+                        type: integer
+                        example: 5
+                        description: Pages over total_count, which is capped at 10000.
+                      total_count:
+                        type: integer
+                        example: 234
+                        description: >-
+                          Matching transactions, capped at 10000 — a lower bound when more
+                          match, not the exact count.
+                      total_capped:
+                        type: boolean
+                        example: false
+                        description: True when total_count is the 10000 cap rather than the exact count.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '503':
+          description: |
+            `QUERY_TIMEOUT` — the search ran past the database time limit. `q` is a substring match,
+            so a search over every account with no date window reads all of the workspace's
+            transactions; a `q` containing a digit also checks every bank reference. Narrow it with
+            `transaction_date_after`/`transaction_date_before` (or `start_date`/`end_date`) or
+            `tesote_account_id` and retry. Retrying the same request unchanged is unlikely to help.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                queryTimeout:
+                  value:
+                    error: "The search took too long to run. Narrow it with transaction_date_after/transaction_date_before (or start_date/end_date) or tesote_account_id and retry."
+                    error_code: "QUERY_TIMEOUT"
 
   /transactions/{transactionId}:
     get:
@@ -1268,7 +2359,7 @@ paths:
 
         **cURL**
         ```bash
-        curl -X GET 'https://staging.tesote.com/api/v2/transactions/TRANSACTION_ID' \
+        curl -X GET 'https://demo.tesote.com/api/v2/transactions/TRANSACTION_ID' \
           -H 'Authorization: Bearer YOUR_TOKEN_HERE'
         ```
       parameters:
@@ -1283,11 +2374,16 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Transaction details
+          description: Transaction details, under a `transaction` key
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TransactionV2'
+                type: object
+                required:
+                  - transaction
+                properties:
+                  transaction:
+                    $ref: '#/components/schemas/TransactionV2'
         '404':
           $ref: '#/components/responses/NotFound'
         '401':
@@ -1322,6 +2418,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaType:
+      description: >-
+        Unsupported Media Type - every request but a GET needs `Content-Type: application/json`, a DELETE
+        with no body included
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            contentType:
+              value:
+                error: "Invalid Content-Type"
     UnprocessableEntity:
       description: Unprocessable Entity - Invalid count or cursor parameters
       content:
@@ -1388,18 +2496,23 @@ components:
               type: string
               example: "USD"
             transactions_data_current_as_of:
-              type: string
-              format: date-time
-              nullable: true
-              example: "2024-12-15T10:30:00-05:00"
+              type: ["string", "null"]
+              format: date
+              example: "2024-12-15"
+              description: |
+                Newest transaction date Tesote actually holds for this account. `null` when no
+                transaction has ever been delivered. This is a coverage date, not a
+                sync-attempt timestamp: a dormant account that is syncing correctly
+                reports the date of its last real movement.
+                Previously returned `balance_data_current_as_of`
+                (a date-time) rather than transaction coverage.
             balance_data_current_as_of:
-              type: string
+              type: ["string", "null"]
               format: date-time
-              nullable: true
               example: "2024-12-15T10:30:00-05:00"
+              description: When the bank reported this balance as current.
             custom_user_provided_identifier:
-              type: string
-              nullable: true
+              type: ["string", "null"]
               example: "CORP-MAIN-001"
             balance_cents:
               type: string
@@ -1413,20 +2526,17 @@ components:
           type: object
           properties:
             name:
-              type: string
-              nullable: true
+              type: ["string", "null"]
               example: "Banco Santander México"
         legal_entity:
           type: object
           properties:
             id:
-              type: string
+              type: ["string", "null"]
               format: uuid
-              nullable: true
               example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
             legal_name:
-              type: string
-              nullable: true
+              type: ["string", "null"]
               example: "Grupo Empresarial TechnoLogística S.A. de C.V."
         tesote_created_at:
           type: string
@@ -1441,12 +2551,12 @@ components:
       type: object
       required:
         - id
-        - account_id
-        - amount_cents
-        - currency
-        - transaction_date
-        - tesote_created_at
+        - status
+        - data
+        - tesote_imported_at
         - tesote_updated_at
+        - transaction_categories
+        - counterparty
       properties:
         id:
           type: string
@@ -1454,9 +2564,32 @@ components:
           example: "ff8c37c0-b538-4074-936c-bca2943a9773"
         status:
           type: string
+          description: >-
+            Transaction lifecycle status. A pending movement from a bank feed more than 7 calendar
+            days old reads as `completed`, with no change to `tesote_updated_at`. A display rule, not
+            finality: a late bank listing can still settle the movement and change it (see
+            Transaction Lifecycle).
+          enum:
+            - draft
+            - pending
+            - completed
+            - failed
+            - ready_to_be_processed
+            - created
+            - created_in_external_service
           example: "pending"
         data:
           type: object
+          required:
+            - amount_cents
+            - currency
+            - description
+            - description_2
+            - transaction_date
+            - created_at
+            - created_at_date
+            - note
+            - external_service_id
           properties:
             amount_cents:
               type: integer
@@ -1466,30 +2599,50 @@ components:
               type: string
               example: "USD"
             description:
-              type: string
+              type: ["string", "null"]
+              description: The bank's description, `null` when the bank gives none.
               example: "ACH Transfer to Vendor Payment"
+            description_2:
+              type: ["string", "null"]
+              description: >-
+                Secondary description supplied by the bank (e.g. Mercantil's
+                "descripción ampliada"). Always present; null when the bank
+                provides none.
+              example: "TRANSFERENCIA A TERCEROS REF 0042"
             transaction_date:
               type: string
               format: date
               example: "2024-12-15"
             created_at:
-              type: string
+              type: ["string", "null"]
               format: date-time
-              example: "2024-12-15T10:30:00Z"
+              description: When the bank says the movement took place, `null` when it gives only the date.
+              example: "2024-12-15T10:30:00-05:00"
             created_at_date:
               type: string
-              format: date-time
+              format: date
+              description: The same date as `transaction_date`.
               example: "2024-12-15"
             note:
-              type: string
-              example: "ACH Transfer to Vendor Payment"
+              type: ["string", "null"]
+              description: The note your team wrote on the transaction in Tesote, `null` when there is none.
+              example: "Factura 0042"
             external_service_id:
-              type: string
+              type: ["string", "null"]
+              description: >-
+                The bank's own reference for this movement, stored exactly as each bank sends it.
+                Tesote does not normalize it — length and shape vary by bank, and it may contain
+                letters. The same bank can send references with and without leading zeros (for
+                example zero-padded to 10 digits, or not). Some movements carry an all-zeros
+                placeholder (`0`, `000000000`) that is never replaced. It is not unique within an
+                account: a fee can share its original movement's reference. Recommend matching on
+                reference + amount + date + account, never on the reference alone.
               example: "1234567890"
             running_balance_cents:
               type: integer
-              nullable: true
-              description: Running balance after this transaction (when enabled)
+              description: >-
+                Running balance after this transaction. Present only when the workspace has "Display
+                Running Balances in API" enabled and the bank gives a balance for this movement.
               example: 2847650000
         tesote_imported_at:
           type: string
@@ -1508,8 +2661,7 @@ components:
                 type: string
                 example: "my category"
               external_category_code:
-                type: string
-                nullable: true
+                type: ["string", "null"]
                 example: null
               created_at:
                 type: string
@@ -1520,18 +2672,22 @@ components:
                 format: date-time
                 example: "2024-10-07T17:35:42.807-04:00"
         counterparty:
-          type: object
-          nullable: true
+          type: ["object", "null"]
           properties:
             name:
               type: string
               example: "ABC Vendor Services"
-            account_number:
-              type: string
-              example: "****5678"
+            external_identifier:
+              type: ["string", "null"]
+              description: The counterparty's tax ID or ERP customer code, when set
+              example: "J-12345678-9"
+            email:
+              type: ["string", "null"]
+              example: null
 
     SyncTransaction:
       type: object
+      description: A key with no value is omitted, not sent as null.
       required:
         - transaction_id
         - account_id
@@ -1539,7 +2695,6 @@ components:
         - iso_currency_code
         - unofficial_currency_code
         - date
-        - name
         - pending
         - category
       properties:
@@ -1569,19 +2724,28 @@ components:
         datetime:
           type: string
           format: date-time
-          nullable: true
+          description: When the bank says the movement took place. Omitted when it gives only the date.
           example: "2024-12-15T10:30:00Z"
         name:
           type: string
-          description: Transaction description
+          description: The bank's description. Omitted when the bank gives none.
           example: "ACH Transfer to Vendor Payment"
+        description_2:
+          type: string
+          description: >-
+            Secondary description supplied by the bank. Omitted when the bank
+            provides none (this payload drops null keys).
+          example: "TRANSFERENCIA A TERCEROS REF 0042"
         merchant_name:
           type: string
-          nullable: true
+          description: The counterparty's name. Omitted when the movement has none.
           example: "ABC Vendor Services"
         pending:
           type: boolean
-          description: Whether the transaction is pending or completed
+          description: >-
+            The bank's own fact: `true` while the bank lists the movement as not yet posted. The
+            7-day settlement horizon does not apply here; read `status` on
+            `GET /transactions/{id}` or the account list for the effective status.
           example: false
         category:
           type: array
@@ -1590,9 +2754,30 @@ components:
           example: ["Business Services", "Vendor Payments"]
         running_balance_cents:
           type: integer
-          nullable: true
-          description: Running balance after this transaction in cents (when enabled)
+          description: Running balance after this transaction in cents. Omitted unless enabled for the workspace and given by the bank.
           example: 2847650000
+        intercompany_transfer:
+          type: object
+          description: >-
+            The intercompany transfer this movement is one side of. Omitted when it is none. Read it whole
+            at `GET /intercompany_transfers/{transferId}`.
+          required: [id, status, direction]
+          properties:
+            id:
+              type: string
+              format: uuid
+            status:
+              type: string
+            direction:
+              type: string
+            counterpart_transaction_id:
+              type: string
+              format: uuid
+              description: The other movement, when both are in Tesote.
+            counterpart_label:
+              type: string
+            counterpart_bank_name:
+              type: string
 
     ErrorResponse:
       type: object
@@ -1606,6 +2791,105 @@ components:
         details:
           type: object
           additionalProperties: true
+
+    IntercompanyTransfer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+        direction:
+          type: string
+        kind:
+          type: ["string", "null"]
+          description: "`same_entity` or `cross_entity` when two-sided, null when one-sided."
+        primary:
+          type: object
+          additionalProperties: true
+        counterpart:
+          type: object
+          additionalProperties: true
+        notes:
+          type: ["string", "null"]
+        created_at:
+          type: string
+          format: date-time
+        discarded_at:
+          type: ["string", "null"]
+          format: date-time
+          description: When the transfer was deleted. A deleted transfer is not served, so this is `null`.
+
+    BalanceSync:
+      type: ["object", "null"]
+      description: |
+        `null` when the account's balance comes with its movements. Otherwise the balance-only sync of
+        the direct connection to the bank: `started`; `in_progress` (one was already running, none
+        added); `unavailable` (it synced less than an hour ago, or it cannot sync now).
+      properties:
+        status:
+          type: string
+          enum: [started, in_progress, unavailable]
+    SyncErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        error_code:
+          type: string
+        reason:
+          type: string
+          enum: [manual, no_feed]
+          description: Why the account cannot be synced.
+
+    SyncSession:
+      type: object
+      description: |
+        A key whose value is null is omitted, not sent as null: `completed_at` before the session ends,
+        `transactions_synced` when nothing was counted, `error` unless the status is `failed`,
+        `performance` when no metrics were recorded.
+      required: [id, status, started_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          example: "completed"
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+        transactions_synced:
+          type: integer
+        error:
+          type: object
+          description: Present only when status is `failed`. Both keys are always there, `null` when nothing was recorded.
+          required: [type, message]
+          properties:
+            type:
+              type: ["string", "null"]
+            message:
+              type: ["string", "null"]
+        performance:
+          type: object
+          description: The three keys are always there, `null` until they are measured.
+          required: [total_duration, complexity_score, sync_speed_score]
+          properties:
+            total_duration:
+              type: ["integer", "null"]
+              example: 90
+            complexity_score:
+              type: ["string", "null"]
+              description: A decimal number, sent as a string.
+              example: "1.5"
+            sync_speed_score:
+              type: ["string", "null"]
+              description: A decimal number, sent as a string.
+              example: "88.25"
 
     RateLimitErrorResponse:
       type: object

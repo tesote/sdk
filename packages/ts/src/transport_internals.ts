@@ -4,7 +4,14 @@
  * Kept private to keep transport.ts under the 500 LOC budget.
  */
 
-import { NetworkError, type TimeoutError, TlsError } from './errors.js';
+import {
+  type ApiError,
+  NetworkError,
+  QueryTimeoutError,
+  SyncRateLimitExceededError,
+  type TimeoutError,
+  TlsError,
+} from './errors.js';
 import type { RateLimitSnapshot, RetryPolicy } from './transport_types.js';
 
 export const SDK_VERSION = '0.2.0';
@@ -12,7 +19,8 @@ export const DEFAULT_BASE_URL = 'https://equipo.tesote.com/api';
 
 const DEFAULT_RETRY_STATUSES = new Set([429, 502, 503, 504]);
 
-export const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/** The methods that change nothing on the server; any other is taken to change something. */
+export const READS = new Set(['GET', 'HEAD']);
 
 export const DEFAULT_RETRY_POLICY: RetryPolicy = {
   maxAttempts: 3,
@@ -65,11 +73,37 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(() => resolve(), ms));
 }
 
+/** Milliseconds until the next attempt after an error status. */
+export function retryDelay(err: ApiError, attempt: number, policy: RetryPolicy): number {
+  if (err.retryAfter !== null && err.retryAfter >= 0) return err.retryAfter * 1000;
+  return backoffDelay(attempt, policy);
+}
+
 export function backoffDelay(attempt: number, policy: RetryPolicy): number {
   const base = policy.baseDelay * 2 ** (attempt - 1);
   const capped = Math.min(policy.maxDelay, base);
   // why: full jitter, per AWS architecture blog; spreads thundering herd.
   return Math.floor(Math.random() * capped);
+}
+
+/**
+ * The longest wait, in seconds, that the API may ask for and the client sits out: a window of its
+ * rate limit. After a longer one the error is raised at once, with `retryAfter`.
+ */
+const MAX_RETRY_AFTER = 60;
+
+/**
+ * Whether the same request may go out again after an error status.
+ *
+ * 429 means the API refused the request before acting on it. After 502, 503 and 504 it may have
+ * acted, so only a request that is safe to repeat goes again. Two codes never clear within a
+ * backoff: a query too heavy for the server, and the per-account sync limit.
+ */
+export function mayRetryStatus(err: ApiError, policy: RetryPolicy, retrySafe: boolean): boolean {
+  if (err instanceof QueryTimeoutError || err instanceof SyncRateLimitExceededError) return false;
+  if (err.httpStatus === null || !policy.retryOn.has(err.httpStatus)) return false;
+  if ((err.retryAfter ?? 0) > MAX_RETRY_AFTER) return false;
+  return retrySafe || err.httpStatus === 429;
 }
 
 export function buildQueryString(
@@ -110,57 +144,31 @@ export function safeJsonParse(text: string): unknown {
   }
 }
 
+/** The first of `keys` that the answer does not have; see `RequestOptions.requiredKeys`. */
+export function missingKey(answer: unknown, keys: readonly string[]): string | undefined {
+  return keys.find((key) => !hasKey(answer, key.split('.')));
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasKey(answer: unknown, path: readonly string[]): boolean {
+  const [key = '', ...rest] = path;
+  if (!isObject(answer)) return false;
+  const value = answer[key.replace(/\W+$/, '')];
+  if (key.endsWith('[]')) {
+    const whole = (entry: unknown) => (rest.length > 0 ? hasKey(entry, rest) : isObject(entry));
+    return Array.isArray(value) && value.every(whole);
+  }
+  if (key.endsWith('{}')) return isObject(value);
+  if (key.endsWith('#')) return typeof value === 'number' && value >= 1;
+  return rest.length > 0 ? hasKey(value, rest) : value !== undefined && value !== null;
+}
+
 export function bodyShape(body: unknown): string | undefined {
   if (body === undefined || body === null) return undefined;
   if (Array.isArray(body)) return `array(${body.length})`;
   if (typeof body === 'object') return `object(${Object.keys(body as object).length} keys)`;
   return typeof body;
-}
-
-const SDK_ERROR_NAMES = new Set([
-  'TesoteError',
-  'ApiError',
-  'UnauthorizedError',
-  'ApiKeyRevokedError',
-  'WorkspaceSuspendedError',
-  'AccountDisabledError',
-  'HistorySyncForbiddenError',
-  'NotFoundError',
-  'AccountNotFoundError',
-  'TransactionNotFoundError',
-  'SyncSessionNotFoundError',
-  'PaymentMethodNotFoundError',
-  'TransactionOrderNotFoundError',
-  'BatchNotFoundError',
-  'BankConnectionNotFoundError',
-  'MutationDuringPaginationError',
-  'InvalidOrderStateError',
-  'SyncInProgressError',
-  'UnprocessableContentError',
-  'InvalidDateRangeError',
-  'InvalidCursorError',
-  'InvalidCountError',
-  'InvalidLimitError',
-  'InvalidQueryError',
-  'MissingDateRangeError',
-  'BankSubmissionError',
-  'ValidationError',
-  'BatchValidationError',
-  'RateLimitExceededError',
-  'SyncRateLimitExceededError',
-  'ServiceUnavailableError',
-  'BankUnderMaintenanceError',
-  'InternalServerError',
-  'TransportError',
-  'NetworkError',
-  'TimeoutError',
-  'TlsError',
-  'ConfigError',
-  'EndpointRemovedError',
-]);
-
-export function isTypedSdkError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  // why: avoid an import cycle with errors.ts; check by name (set in TesoteError).
-  return SDK_ERROR_NAMES.has(err.name);
 }

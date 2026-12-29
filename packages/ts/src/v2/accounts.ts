@@ -1,5 +1,6 @@
 import type { Account, AccountListResponse } from '../models/account.js';
 import type { SyncStartResponse } from '../models/sync_session.js';
+import { call } from '../operations.js';
 import type { Transport } from '../transport.js';
 import type { AccountListParams } from '../v1/accounts.js';
 
@@ -7,11 +8,9 @@ export class V2AccountsClient {
   constructor(private readonly transport: Transport) {}
 
   async list(params: AccountListParams = {}): Promise<AccountListResponse> {
-    const res = await this.transport.request<AccountListResponse>({
-      method: 'GET',
-      path: '/v2/accounts',
-      query: { ...params },
-      cache: { ttl: 60 },
+    const res = await call<AccountListResponse>(this.transport, 'GET /v2/accounts', {
+      params,
+      cacheTtl: 60,
     });
     return res.data;
   }
@@ -25,31 +24,29 @@ export class V2AccountsClient {
     while (true) {
       const res = await this.list({ ...params, page, per_page: perPage });
       for (const account of res.accounts) yield account;
-      if (page >= res.pagination.total_pages) return;
+      if (res.accounts.length === 0 || page >= res.pagination.total_pages) return;
       page += 1;
     }
   }
 
   async get(id: string): Promise<Account> {
-    const res = await this.transport.request<Account>({
-      method: 'GET',
-      path: `/v2/accounts/${encodeURIComponent(id)}`,
-      cache: { ttl: 300 },
+    const res = await call<{ account: Account }>(this.transport, 'GET /v2/accounts/{accountId}', {
+      ids: [id],
+      cacheTtl: 300,
     });
-    return res.data;
+    return res.data.account;
   }
 
   /**
-   * POST /v2/accounts/{id}/sync — fire a bank sync. Returns a SyncStartResponse;
-   * poll sync_sessions for completion.
+   * POST /v2/accounts/{id}/sync — start a bank sync; read sync_sessions for the outcome.
+   * It opens a session at the bank, so it is not sent again when its answer is lost.
    */
   async sync(id: string, opts: { idempotencyKey?: string } = {}): Promise<SyncStartResponse> {
-    const res = await this.transport.request<SyncStartResponse>({
-      method: 'POST',
-      path: `/v2/accounts/${encodeURIComponent(id)}/sync`,
-      body: {},
-      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
-    });
+    const res = await call<SyncStartResponse>(
+      this.transport,
+      'POST /v2/accounts/{accountId}/sync',
+      { ids: [id], idempotencyKey: opts.idempotencyKey },
+    );
     return res.data;
   }
 }

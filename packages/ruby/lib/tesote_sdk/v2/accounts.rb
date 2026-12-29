@@ -10,7 +10,8 @@ module TesoteSdk
 
       # GET /v2/accounts
       def list(query = {}, opts: {})
-        body = @transport.request('GET', 'accounts', query: query, opts: with_cache(opts, INDEX_CACHE_TTL))
+        body = Operations.call(@transport, 'GET /v2/accounts',
+                               params: query, opts: with_cache(opts, INDEX_CACHE_TTL))
         Models::AccountList.from_hash(body)
       end
 
@@ -18,16 +19,19 @@ module TesoteSdk
       def get(id, opts: {})
         raise ArgumentError, 'id is required' if id.nil? || id.to_s.empty?
 
-        body = @transport.request('GET', "accounts/#{id}", opts: with_cache(opts, SHOW_CACHE_TTL))
-        Models::Account.from_hash(body)
+        body = Operations.call(@transport, 'GET /v2/accounts/{account_id}', id,
+                               opts: with_cache(opts, SHOW_CACHE_TTL))
+        Models::Account.from_hash(body['account'])
       end
 
       # POST /v2/accounts/{id}/sync
-      # Triggers an async sync; returns SyncStartResult (status: pending).
+      # Triggers an async sync; returns SyncStartResult (status: pending). It opens a session at
+      # the bank, so it is not sent again when its answer is lost.
       def sync(id, opts: {})
         raise ArgumentError, 'id is required' if id.nil? || id.to_s.empty?
 
-        body = @transport.request('POST', "accounts/#{id}/sync", body: {}, opts: opts)
+        body = Operations.call(@transport, 'POST /v2/accounts/{account_id}/sync', id,
+                               opts: opts.merge(retry_safe: false))
         Models::SyncStartResult.from_hash(body)
       end
 

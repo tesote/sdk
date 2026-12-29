@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, Optional
+from typing import Iterator, Optional
 
+from .._operations import call
 from ..models import SyncSession, SyncSessionList
 from ..transport import Transport
+
+_DEFAULT_LIMIT = 50
+# The API gives at most this many sessions a page, also when asked for more.
+_MAX_LIMIT = 100
 
 
 class SyncSessionsResource:
@@ -23,19 +28,18 @@ class SyncSessionsResource:
         status: Optional[str] = None,
         cache_ttl: Optional[float] = None,
     ) -> SyncSessionList:
-        query: Dict[str, Any] = {
-            "limit": limit,
-            "offset": offset,
-            "status": status,
-        }
-        response = self._transport.request(
-            "GET",
-            f"/v2/accounts/{account_id}/sync_sessions",
-            query=query,
+        body = call(
+            self._transport,
+            "GET /v2/accounts/{account_id}/sync_sessions",
+            account_id,
+            params={"limit": limit, "offset": offset, "status": status},
             cache_ttl=cache_ttl,
         )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return SyncSessionList.from_dict(body)
+        return SyncSessionList.from_dict(
+            body,
+            limit=_DEFAULT_LIMIT if limit is None else min(limit, _MAX_LIMIT),
+            offset=0 if offset is None else offset,
+        )
 
     def iter(
         self,
@@ -50,10 +54,8 @@ class SyncSessionsResource:
             page = self.list(
                 account_id, limit=page_size, offset=offset, status=status
             )
-            if not page.sync_sessions:
-                return
             yield from page.sync_sessions
-            if not page.has_more:
+            if not page.has_more or not page.sync_sessions:
                 return
             offset += len(page.sync_sessions)
 
@@ -64,12 +66,13 @@ class SyncSessionsResource:
         *,
         cache_ttl: Optional[float] = None,
     ) -> SyncSession:
-        response = self._transport.request(
-            "GET",
-            f"/v2/accounts/{account_id}/sync_sessions/{session_id}",
+        body = call(
+            self._transport,
+            "GET /v2/accounts/{account_id}/sync_sessions/{session_id}",
+            account_id,
+            session_id,
             cache_ttl=cache_ttl,
         )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
         return SyncSession.from_dict(body)
 
 

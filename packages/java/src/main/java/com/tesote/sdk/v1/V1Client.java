@@ -14,8 +14,6 @@ import java.util.function.Consumer;
  * The client is thread-safe; share it.
  */
 public final class V1Client {
-    static final String VERSION_PATH = "/v1";
-
     private final Transport transport;
     private final StatusClient status;
     private final AccountsClient accounts;

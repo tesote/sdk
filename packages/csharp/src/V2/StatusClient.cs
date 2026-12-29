@@ -16,16 +16,10 @@ public sealed class StatusClient
     }
 
     /// <summary>Public status check.</summary>
-    public async Task<StatusResponse> GetAsync(CancellationToken ct = default)
-    {
-        var node = await _transport.RequestAsync(RequestOptions.Get("/v2/status"), ct).ConfigureAwait(false);
-        return Json.Deserialize<StatusResponse>(node);
-    }
+    public Task<StatusResponse> GetAsync(CancellationToken ct = default)
+        => new Operation("GET /v2/status").ReadAsync<StatusResponse>(_transport, ct);
 
     /// <summary>Identifies the bearer-token holder.</summary>
-    public async Task<WhoamiResponse> WhoamiAsync(CancellationToken ct = default)
-    {
-        var node = await _transport.RequestAsync(RequestOptions.Get("/v2/whoami"), ct).ConfigureAwait(false);
-        return Json.Deserialize<WhoamiResponse>(node);
-    }
+    public Task<WhoamiResponse> WhoamiAsync(CancellationToken ct = default)
+        => new Operation("GET /v2/whoami").ReadAsync<WhoamiResponse>(_transport, ct);
 }

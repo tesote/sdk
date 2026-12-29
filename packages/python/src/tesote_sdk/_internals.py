@@ -5,7 +5,9 @@ Split out so ``transport.py`` stays focused on the request loop.
 
 from __future__ import annotations
 
+import math
 import random
+import sys
 import time
 from collections import OrderedDict
 from typing import (
@@ -16,10 +18,13 @@ from typing import (
     Mapping,
     Optional,
     Protocol,
+    Sequence,
     Tuple,
     Union,
     runtime_checkable,
 )
+
+from .errors import ConfigError
 
 JsonType = Union[Dict[str, Any], List[Any], str, int, float, bool, None]
 LoggerCallback = Callable[[Mapping[str, Any]], None]
@@ -89,6 +94,10 @@ class InMemoryLRUCache:
             self._store.popitem(last=False)
 
 
+class _NoAttemptError(ConfigError, ValueError):
+    """A ``ValueError`` too: that is what earlier versions raise."""
+
+
 class RetryPolicy:
     """Configurable retry policy. Defaults match docs/architecture/transport.md."""
 
@@ -99,14 +108,15 @@ class RetryPolicy:
         max_delay: float = 8.0,
     ) -> None:
         if max_attempts < 1:
-            raise ValueError("max_attempts must be >= 1")
+            raise _NoAttemptError("max_attempts must be 1 or more", error_code="INVALID_ARGUMENT")
         self.max_attempts = max_attempts
         self.base_delay = base_delay
         self.max_delay = max_delay
 
     def compute_delay(self, attempt: int, retry_after: Optional[float] = None) -> float:
+        """Seconds until the next attempt. ``max_delay`` bounds the backoff only."""
         if retry_after is not None and retry_after > 0:
-            return min(retry_after, self.max_delay)
+            return retry_after
         capped = min(self.max_delay, self.base_delay * (2 ** attempt))
         # why: full jitter [0, capped] -- spreads retries when many clients fail together
         return random.uniform(0.0, capped)
@@ -128,6 +138,38 @@ class RateLimitSnapshot:
         self.reset = reset
 
 
+def missing_key(answer: JsonType, keys: Sequence[str]) -> Optional[str]:
+    """The first of ``keys`` that the answer does not have; see ``Transport.request``."""
+    return next((key for key in keys if not _has_key(answer, key.split("."))), None)
+
+
+def _has_key(answer: Any, path: List[str]) -> bool:
+    if not isinstance(answer, dict):
+        return False
+    key, rest = path[0], path[1:]
+    value = answer.get(key.rstrip("[]{}#"))
+    if key.endswith("[]"):
+        return isinstance(value, list) and all(
+            isinstance(entry, dict) and (not rest or _has_key(entry, rest)) for entry in value
+        )
+    if key.endswith("{}"):
+        return isinstance(value, dict)
+    if key.endswith("#"):
+        return isinstance(value, (int, float)) and value is not True and value >= 1
+    return _has_key(value, rest) if rest else value is not None
+
+
+def parse_seconds(value: Any) -> Optional[float]:
+    """A number of seconds; ``None`` for what is no such number."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(seconds) or seconds < 0:
+        return None
+    return min(seconds, float(sys.maxsize))
+
+
 def redact_bearer(api_key: str) -> str:
     if len(api_key) <= 4:
         return "Bearer ****"
@@ -143,5 +185,7 @@ __all__ = [
     "InMemoryLRUCache",
     "RetryPolicy",
     "RateLimitSnapshot",
+    "missing_key",
+    "parse_seconds",
     "redact_bearer",
 ]

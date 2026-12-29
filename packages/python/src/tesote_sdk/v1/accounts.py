@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Optional
 
+from .._operations import call
 from ..models import Account, AccountList
 from ..transport import Transport
 
 
 class AccountsResource:
     """Read-only accounts on `/v1/accounts`."""
-
-    _PREFIX = "/v1/accounts"
 
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
@@ -26,23 +25,28 @@ class AccountsResource:
         cache_ttl: Optional[float] = None,
     ) -> AccountList:
         """GET /v1/accounts -- page-based pagination, ETag-cached for 60s upstream."""
-        query: Dict[str, Any] = {
-            "page": page,
-            "per_page": per_page,
-            "include": include,
-            "sort": sort,
-        }
-        response = self._transport.request("GET", self._PREFIX, query=query, cache_ttl=cache_ttl)
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
+        body = call(
+            self._transport,
+            "GET /v1/accounts",
+            params={
+                "page": page,
+                "per_page": per_page,
+                "include": include,
+                "sort": sort,
+            },
+            cache_ttl=cache_ttl,
+        )
         return AccountList.from_dict(body)
 
     def get(self, account_id: str, *, cache_ttl: Optional[float] = None) -> Account:
         """GET /v1/accounts/{id}."""
-        response = self._transport.request(
-            "GET", f"{self._PREFIX}/{account_id}", cache_ttl=cache_ttl
+        body = call(
+            self._transport,
+            "GET /v1/accounts/{account_id}",
+            account_id,
+            cache_ttl=cache_ttl,
         )
-        body: Dict[str, Any] = response.json if isinstance(response.json, dict) else {}
-        return Account.from_dict(body)
+        return Account.from_dict(body["account"])
 
 
 __all__ = ["AccountsResource"]

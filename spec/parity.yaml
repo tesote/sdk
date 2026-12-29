@@ -5,7 +5,7 @@
 #   docs/architecture/errors.md     (typed-error taxonomy)
 #
 # Consumed by: bin/check_parity.py and the parity-check workflow.
-# Edit when (and only when) one of the architecture docs above changes.
+# Edit when one of the architecture docs above or a file of the API description changes.
 
 versions:
   v1:
@@ -27,6 +27,7 @@ versions:
         methods: [listForAccount, get, export, sync, bulk, search]
       sync_sessions:
         methods: [list, get]
+      # The API no longer has the next three: their methods raise EndpointRemovedError.
       transaction_orders:
         methods: [list, get, create, submit, cancel]
       batches:
@@ -48,6 +49,277 @@ errors:
   - { code: INVALID_DATE_RANGE,     http: 422, class: InvalidDateRangeError }
   - { code: RATE_LIMIT_EXCEEDED,    http: 429, class: RateLimitExceededError }
   - { code: SERVICE_UNAVAILABLE,    http: 503, class: ServiceUnavailableError }
+  - { code: QUERY_TIMEOUT,          http: 503, class: QueryTimeoutError }
+  - { code: INVALID_STATUS,         http: 400, class: InvalidStatusError }
+  - { code: FORBIDDEN_ACCOUNT_SCOPE, http: 403, class: ForbiddenAccountScopeError }
+  - { code: FORBIDDEN_ACTION_SCOPE, http: 403, class: ForbiddenActionScopeError }
+  - { code: ACCOUNT_NOT_SYNCABLE,   http: 422, class: AccountNotSyncableError }
+  - { code: ENDPOINT_REMOVED,       http: 0,   class: EndpointRemovedError }
+
+# What the SDKs send and read, checked name by name against v1.openapi.yaml, v2.openapi.yaml
+# and error_codes.txt. A name the description does not have fails, and so does one it has and
+# an SDK leaves out. Every exception is here, with its reason; one that is no longer needed
+# fails too.
+contract:
+  # Operations and error codes of the API that no SDK has.
+  not_covered:
+    GET /v2/intercompany_transfers: not in the SDKs yet
+    POST /v2/intercompany_transfers: not in the SDKs yet
+    GET /v2/intercompany_transfers/{id}: not in the SDKs yet
+    DELETE /v2/intercompany_transfers/{id}: not in the SDKs yet
+    INTERCOMPANY_TRANSFER_NOT_FOUND: not in the SDKs yet
+
+  # Parameters the API reads and its description does not have.
+  undocumented:
+    GET /v1/accounts: [sort, include]
+    GET /v2/accounts: [sort, include]
+    GET /v1/accounts/{account_id}/transactions: [page]
+    GET /v2/accounts/{account_id}/transactions: [scope, page]
+    GET /v2/accounts/{account_id}/transactions/export:
+      - transaction_date_after
+      - transaction_date_before
+      - created_after
+      - updated_after
+      - amount_min
+      - amount_max
+      - amount
+      - status
+      - category_id
+      - counterparty_id
+      - q
+      - type
+      - reference_code
+      - external_service_id
+
+  # Operations that answer with a file: there are no keys that the answer must have.
+  files:
+    GET /v2/accounts/{account_id}/transactions/export: CSV or JSON, returned as it came
+
+  # Error classes with another name than their code gives: Error is a word of its own in some SDKs.
+  other_error_classes:
+    INTERNAL_ERROR: [InternalServerError, InternalErrorException]
+
+  # The models. `from` is an operation and the way to the object in its answer; lists are
+  # walked through. `classes` are its names in the SDKs (`lang:Name` for one SDK only).
+  # `own` are fields the SDK works out or keeps, `unread` fields it leaves out, `absent` the
+  # fields that one of the operations does not send and another does.
+  models:
+    - from:
+        - GET /status
+        - GET /v2/status
+      classes: [Status, StatusInfo, StatusResponse, StatusResult]
+    - from:
+        - GET /whoami
+        - GET /v2/whoami
+      classes: [WhoAmI, Whoami, WhoamiResponse]
+    - from:
+        - GET /whoami client
+        - GET /v2/whoami client
+      classes: [Client, WhoAmI.client, WhoAmIClient, WhoamiClient]
+      not_in: { ruby: Whoami.client is the plain hash }
+    - from:
+        - GET /v1/accounts
+        - GET /v2/accounts
+      classes: [AccountList, AccountListResponse, AccountsPage]
+    - from:
+        - GET /v1/accounts pagination
+        - GET /v2/accounts pagination
+      classes: [PageBasedPagination, PageInfo, PagePagination, 'ruby:Pagination']
+      own: { 'ruby:after_id': one class for every pagination, 'ruby:before_id': the same, 'ruby:has_more': the same }
+    - from:
+        - GET /v1/accounts accounts
+        - GET /v2/accounts accounts
+        - GET /v1/accounts/{account_id} account
+        - GET /v2/accounts/{account_id} account
+      classes: [Account]
+    - from:
+        - GET /v1/accounts accounts data
+        - GET /v2/accounts accounts data
+        - GET /v1/accounts/{account_id} account data
+        - GET /v2/accounts/{account_id} account data
+      classes: [AccountData]
+    - from:
+        - GET /v1/accounts accounts bank
+        - GET /v2/accounts accounts bank
+        - GET /v1/accounts/{account_id} account bank
+        - GET /v2/accounts/{account_id} account bank
+      classes: [AccountBank, Bank]
+    - from:
+        - GET /v1/accounts accounts legal_entity
+        - GET /v2/accounts accounts legal_entity
+        - GET /v1/accounts/{account_id} account legal_entity
+        - GET /v2/accounts/{account_id} account legal_entity
+      classes: [AccountLegal, AccountLegalEntity, LegalEntity]
+    - from:
+        - POST /v2/accounts/{account_id}/sync
+      classes: [AccountSyncResponse, AccountSyncStarted, SyncStartResponse, SyncStartResult, SyncStarted]
+    - from:
+        - POST /v2/accounts/{account_id}/sync balance_sync
+      classes: [BalanceSync]
+    - from:
+        - GET /v1/accounts/{account_id}/transactions
+        - GET /v2/accounts/{account_id}/transactions
+      classes: [TransactionList, TransactionListResponse, TransactionsPage]
+      absent:
+        GET /v1/accounts/{account_id}/transactions: [total_capped]
+    - from:
+        - GET /v1/accounts/{account_id}/transactions pagination
+        - GET /v2/accounts/{account_id}/transactions pagination
+        - POST /v2/transactions/bulk results pagination
+      classes: [CursorInfo, CursorPagination, 'ruby:Pagination']
+      absent:
+        GET /v1/accounts/{account_id}/transactions pagination: [current_page, total_pages, total_count]
+        GET /v2/accounts/{account_id}/transactions pagination: [current_page, total_pages, total_count]
+        # The SDKs work out has_more: the page is full.
+        POST /v2/transactions/bulk results pagination: [has_more, after_id, before_id]
+      unread: { 'ts:current_page': BulkResult takes them from PageBasedPagination, 'ts:total_pages': the same, 'ts:total_count': the same }
+    - from:
+        - GET /v1/transactions/{transaction_id} transaction
+        - GET /v2/transactions/{transaction_id} transaction
+        - GET /v1/accounts/{account_id}/transactions transactions
+        - GET /v2/accounts/{account_id}/transactions transactions
+        - POST /v2/transactions/bulk results transactions
+        - GET /v2/transactions/search transactions
+      classes: [Transaction]
+      absent:
+        GET /v1/accounts/{account_id}/transactions transactions: [transaction_categories, counterparty]
+    - from:
+        - GET /v1/transactions/{transaction_id} transaction data
+        - GET /v2/transactions/{transaction_id} transaction data
+        - GET /v1/accounts/{account_id}/transactions transactions data
+        - GET /v2/accounts/{account_id}/transactions transactions data
+        - POST /v2/transactions/bulk results transactions data
+        - GET /v2/transactions/search transactions data
+      classes: [TransactionData]
+      absent:
+        GET /v1/transactions/{transaction_id} transaction data: [running_balance_cents]
+        GET /v1/accounts/{account_id}/transactions transactions data: [running_balance_cents]
+    - from:
+        - GET /v1/transactions/{transaction_id} transaction transaction_categories
+        - GET /v2/transactions/{transaction_id} transaction transaction_categories
+        - GET /v2/accounts/{account_id}/transactions transactions transaction_categories
+        - POST /v2/transactions/bulk results transactions transaction_categories
+        - GET /v2/transactions/search transactions transaction_categories
+      classes: [Category, TransactionCategory]
+    - from:
+        - GET /v1/transactions/{transaction_id} transaction counterparty
+        - GET /v2/transactions/{transaction_id} transaction counterparty
+        - GET /v2/accounts/{account_id}/transactions transactions counterparty
+        - POST /v2/transactions/bulk results transactions counterparty
+        - GET /v2/transactions/search transactions counterparty
+      classes: [Counterparty, TransactionCounterparty]
+      own: { id: always empty; the class had it for payment methods }
+    - from:
+        - POST /v2/transactions/bulk
+      classes: [BulkResponse, BulkTransactionsResponse, 'php:BulkResult', 'python:BulkResult', 'ruby:BulkResult']
+      own: { bulk_results: 'the name of results in earlier versions, still read' }
+    - from:
+        - POST /v2/transactions/bulk results
+      classes: [BulkAccountResult, BulkResultEntry, 'ts:BulkResult', 'java:BulkResult', 'csharp:BulkResult']
+    - from:
+        - GET /v2/transactions/search
+      classes: [SearchResult, SearchTransactionsResponse, TransactionSearchResult, TransactionsSearchResponse]
+      own: { total: pagination.total_count }
+    - from:
+        - GET /v2/transactions/search pagination
+      classes: [SearchPageInfo, SearchPagination, 'java:Pagination']
+    - from:
+        - POST /v2/accounts/{account_id}/transactions/sync
+        - POST /v2/transactions/sync
+      classes: [SyncDelta, SyncResult, SyncTransactionsResponse, TransactionSyncResponse]
+    - from:
+        - POST /v2/accounts/{account_id}/transactions/sync added
+        - POST /v2/accounts/{account_id}/transactions/sync modified
+        - POST /v2/transactions/sync added
+        - POST /v2/transactions/sync modified
+      classes: [SyncTransaction]
+    - from:
+        - POST /v2/accounts/{account_id}/transactions/sync added intercompany_transfer
+        - POST /v2/accounts/{account_id}/transactions/sync modified intercompany_transfer
+        - POST /v2/transactions/sync added intercompany_transfer
+        - POST /v2/transactions/sync modified intercompany_transfer
+      classes: [IntercompanyTransfer, SyncIntercompanyTransfer, SyncTransactionIntercompanyTransfer]
+    - from:
+        - POST /v2/accounts/{account_id}/transactions/sync removed
+        - POST /v2/transactions/sync removed
+      classes: [RemovedSyncTransaction, RemovedTransaction, SyncRemoval, SyncRemoved]
+    - from:
+        - GET /v2/accounts/{account_id}/sync_sessions
+      classes: [SyncSessionList, SyncSessionListResponse, SyncSessionsPage, 'ruby:OffsetPage']
+      own:
+        sync_sessions: the name of sessions in earlier versions, still read
+        'ruby:items': the name of sessions in earlier versions
+        limit: of the request
+        offset: of the request
+        has_more: true when the page is full
+      unread: { 'ruby:sessions': read into items }
+    - from:
+        - GET /v2/accounts/{account_id}/sync_sessions sessions
+        - GET /v2/accounts/{account_id}/sync_sessions/{session_id}
+      classes: [SyncSession]
+      absent:
+        GET /v2/accounts/{account_id}/sync_sessions sessions: [accounts_count]
+    - from:
+        - GET /v2/accounts/{account_id}/sync_sessions sessions error
+        - GET /v2/accounts/{account_id}/sync_sessions/{session_id} error
+      classes: [SyncError, SyncSession.error, SyncSessionError]
+    - from:
+        - GET /v2/accounts/{account_id}/sync_sessions sessions performance
+        - GET /v2/accounts/{account_id}/sync_sessions/{session_id} performance
+      classes: [Performance, SyncPerformance, SyncSession.performance, SyncSessionPerformance]
+
+  # Models of the resources the API no longer has; kept because removing one is breaking.
+  removed_models:
+    - BatchActionResponse
+    - BatchActionResult
+    - BatchApproveResponse
+    - BatchApproveResult
+    - BatchCancelResponse
+    - BatchCancelResult
+    - BatchCreateError
+    - BatchCreateResponse
+    - BatchCreateResult
+    - BatchCreated
+    - BatchOrderError
+    - BatchStatusCounts
+    - BatchSubmitResponse
+    - BatchSubmitResult
+    - BatchSummary
+    - Beneficiary
+    - CounterpartyRef
+    - Destination
+    - Fee
+    - LatestAttempt
+    - Money
+    - OffsetEnvelope
+    - OffsetPage
+    - OffsetPaginationResponse
+    - OrderDestination
+    - OrderFee
+    - OrderLatestAttempt
+    - OrderSourceAccount
+    - OrderTesoteTransaction
+    - PaymentMethod
+    - PaymentMethodAccount
+    - PaymentMethodAccountRef
+    - PaymentMethodCounterparty
+    - PaymentMethodDetails
+    - PaymentMethodList
+    - PaymentMethodListResponse
+    - PaymentMethodTesoteAccount
+    - SourceAccount
+    - TesoteAccountRef
+    - TesoteTransaction
+    - TesoteTransactionRef
+    - TransactionOrder
+    - TransactionOrderAttempt
+    - TransactionOrderDestination
+    - TransactionOrderFee
+    - TransactionOrderLatestAttempt
+    - TransactionOrderList
+    - TransactionOrderListResponse
+    - TransactionOrderSourceAccount
+    - TransactionOrderTesoteTransaction
 
 # Languages the parity script should check. Each entry is the directory under
 # `packages/` and the case convention used for method names in that language's

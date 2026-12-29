@@ -35,7 +35,7 @@ func TestTransactions_ListForAccount_FilterQuery(t *testing.T) {
 
 func TestTransactions_Get_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"id":"tx-1","status":"posted","data":{"amount_cents":1000,"currency":"VES","description":"x","transaction_date":"2026-04-01"},"tesote_imported_at":"2026-04-01","tesote_updated_at":"2026-04-01","transaction_categories":[],"counterparty":null}`)
+		_, _ = io.WriteString(w, `{"transaction":{"id":"tx-1","status":"posted","data":{"amount_cents":1000,"currency":"VES","description":"x","transaction_date":"2026-04-01"},"tesote_imported_at":"2026-04-01","tesote_updated_at":"2026-04-01","transaction_categories":[],"counterparty":null}}`)
 	}))
 	defer srv.Close()
 	c := v2.New(newClient(t, srv))
@@ -78,7 +78,7 @@ func TestTransactions_SyncLegacy_Path(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := v2.New(newClient(t, srv))
-	_, err := c.Transactions.SyncLegacy(context.Background(), v2.SyncOptions{})
+	_, err := c.Transactions.SyncLegacy(context.Background(), v2.SyncOptions{AccountID: "a-1"})
 	if err != nil {
 		t.Fatalf("SyncLegacy: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestTransactions_Bulk_Success(t *testing.T) {
 		if r.URL.Path != "/v2/transactions/bulk" {
 			t.Errorf("path = %q", r.URL.Path)
 		}
-		_, _ = io.WriteString(w, `{"bulk_results":[{"account_id":"a-1","transactions":[],"pagination":{"has_more":false,"per_page":50,"after_id":"","before_id":""}}]}`)
+		_, _ = io.WriteString(w, `{"results":[{"account_id":"a-1","total":0,"transactions":[],"pagination":{"current_page":1,"per_page":50,"total_pages":0,"total_count":0}}]}`)
 	}))
 	defer srv.Close()
 	c := v2.New(newClient(t, srv))
@@ -137,10 +137,10 @@ func TestTransactions_Bulk_Success(t *testing.T) {
 	}
 }
 
-func TestTransactions_Search_RequiresQ(t *testing.T) {
+func TestTransactions_Search_RequiresQOrAFilter(t *testing.T) {
 	c := v2.New(newClient(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))))
 	_, err := c.Transactions.Search(context.Background(), v2.SearchOptions{})
-	if err == nil || !strings.Contains(err.Error(), "Q is required") {
+	if !errors.Is(err, tesote.ErrConfig) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestTransactions_Search_Success(t *testing.T) {
 		if r.URL.Query().Get("q") != "starbucks" {
 			t.Errorf("q = %q", r.URL.Query().Get("q"))
 		}
-		_, _ = io.WriteString(w, `{"transactions":[],"total":0}`)
+		_, _ = io.WriteString(w, `{"transactions":[],"pagination":{"page":1,"per_page":10,"total_pages":0,"total_count":0,"total_capped":false}}`)
 	}))
 	defer srv.Close()
 	c := v2.New(newClient(t, srv))

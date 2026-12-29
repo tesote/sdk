@@ -7,11 +7,16 @@ namespace Tesote\Sdk\Tests;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tesote\Sdk\Errors\AccountDisabledException;
+use Tesote\Sdk\Errors\AccountNotSyncableException;
 use Tesote\Sdk\Errors\ApiException;
 use Tesote\Sdk\Errors\ApiKeyRevokedException;
+use Tesote\Sdk\Errors\ForbiddenAccountScopeException;
+use Tesote\Sdk\Errors\ForbiddenActionScopeException;
 use Tesote\Sdk\Errors\HistorySyncForbiddenException;
 use Tesote\Sdk\Errors\InvalidDateRangeException;
+use Tesote\Sdk\Errors\InvalidStatusException;
 use Tesote\Sdk\Errors\MutationDuringPaginationException;
+use Tesote\Sdk\Errors\QueryTimeoutException;
 use Tesote\Sdk\Errors\RateLimitExceededException;
 use Tesote\Sdk\Errors\TesoteException;
 use Tesote\Sdk\Errors\UnauthorizedException;
@@ -35,6 +40,12 @@ final class ErrorsTest extends TestCase
             'unprocessable-content'     => [422, 'UNPROCESSABLE_CONTENT',  UnprocessableContentException::class],
             'invalid-date-range'        => [422, 'INVALID_DATE_RANGE',     InvalidDateRangeException::class],
             'rate-limit-exceeded'       => [429, 'RATE_LIMIT_EXCEEDED',    RateLimitExceededException::class],
+            'query-timeout'             => [503, 'QUERY_TIMEOUT',          QueryTimeoutException::class],
+            'invalid-status'            => [400, 'INVALID_STATUS',         InvalidStatusException::class],
+            'forbidden-account-scope'   => [403, 'FORBIDDEN_ACCOUNT_SCOPE', ForbiddenAccountScopeException::class],
+            'forbidden-action-scope'    => [403, 'FORBIDDEN_ACTION_SCOPE', ForbiddenActionScopeException::class],
+            'account-not-syncable'      => [422, 'ACCOUNT_NOT_SYNCABLE',   AccountNotSyncableException::class],
+            'not-syncable-is-422'       => [422, 'ACCOUNT_NOT_SYNCABLE',   UnprocessableContentException::class],
         ];
     }
 

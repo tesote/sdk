@@ -65,12 +65,7 @@ final class AccountsTest extends TestCaseBase
         ];
         foreach ($cases as [$code, $status, $class]) {
             $this->setUp();
-            // why: 429/503 retry, so we need 3 entries to surface the exception within maxAttempts=3.
-            $needRetries = in_array($code, ['SYNC_RATE_LIMIT_EXCEEDED', 'BANK_UNDER_MAINTENANCE'], true);
-            $count = $needRetries ? 3 : 1;
-            for ($i = 0; $i < $count; $i++) {
-                $this->enqueueError($status, ['error' => 'x', 'error_code' => $code]);
-            }
+            $this->enqueueError($status, ['error' => 'x', 'error_code' => $code]);
             $client = new Client(['transport' => $this->makeTransport()]);
             try {
                 $client->accounts->sync('acct-1');
@@ -134,7 +129,7 @@ final class AccountsTest extends TestCaseBase
         $client = new Client(['transport' => $this->makeTransport()]);
         $result = $client->accounts->syncTransactions(
             'acct-1',
-            ['count' => 100, 'cursor' => 'now', 'options' => ['include_running_balance' => true]],
+            ['count' => 100, 'cursor' => 'now'],
             'idem-1',
         );
 

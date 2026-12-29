@@ -22,7 +22,7 @@ final class RequestBuilder
     }
 
     /**
-     * @param array<string, scalar|array<int|string, scalar>>|null $query
+     * @param array<string, mixed>|null $query
      */
     public function buildUrl(string $path, ?array $query): string
     {
@@ -34,10 +34,10 @@ final class RequestBuilder
     }
 
     /**
-     * @param  array<string, string> $extra
+     * @param  array<string, string> $extra Each replaces the header of the same name, in any case.
      * @return array<string, string>
      */
-    public function defaultHeaders(array $extra): array
+    public function headers(array $extra, ?string $idempotencyKey): array
     {
         $headers = [
             'Authorization' => 'Bearer ' . $this->apiKey,
@@ -45,8 +45,15 @@ final class RequestBuilder
             'Content-Type' => 'application/json',
             'User-Agent' => $this->userAgent,
         ];
+        if ($idempotencyKey !== null) {
+            $headers['Idempotency-Key'] = $idempotencyKey;
+        }
+        $names = [];
+        foreach (array_keys($headers) as $name) {
+            $names[strtolower($name)] = $name;
+        }
         foreach ($extra as $name => $value) {
-            $headers[$name] = $value;
+            $headers[$names[strtolower($name)] ??= $name] = $value;
         }
         return $headers;
     }

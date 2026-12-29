@@ -1,10 +1,13 @@
+require 'digest'
 require 'json'
 require 'net/http'
 require 'openssl'
 require 'securerandom'
 require 'uri'
 
+require_relative 'answers'
 require_relative 'errors'
+require_relative 'redaction'
 require_relative 'version'
 
 module TesoteSdk
@@ -55,6 +58,8 @@ module TesoteSdk
   end
 
   class Transport
+    include Redaction
+
     DEFAULT_BASE_URL = 'https://equipo.tesote.com/api'.freeze
     DEFAULT_OPEN_TIMEOUT = 5
     DEFAULT_READ_TIMEOUT = 30
@@ -63,6 +68,12 @@ module TesoteSdk
     DEFAULT_MAX_DELAY = 8.0
     MUTATING_METHODS = %w[POST PUT PATCH DELETE].freeze
     RETRYABLE_STATUSES = [429, 502, 503, 504].freeze
+    # Neither clears within a backoff: a query too heavy for the server, and the per-account
+    # sync limit.
+    NEVER_RETRIED_CODES = %w[QUERY_TIMEOUT SYNC_RATE_LIMIT_EXCEEDED].freeze
+    # The longest wait, in seconds, that the API may ask for and the client sits out: a window of
+    # its rate limit. After a longer one the error is raised at once, with retry_after.
+    MAX_RETRY_AFTER = 60
 
     attr_reader :api_key, :base_url, :version_segment, :user_agent,
                 :open_timeout, :read_timeout, :max_attempts, :base_delay,
@@ -85,8 +96,9 @@ module TesoteSdk
                    randomizer: nil)
       raise ConfigError, 'api_key is required' if api_key.nil? || api_key.to_s.empty?
       raise ConfigError, 'version_segment is required' if version_segment.nil? || version_segment.to_s.empty?
+      raise ConfigError, 'max_attempts must be 1 or more' if max_attempts.to_i < 1
 
-      @api_key = api_key.to_s
+      @api_key = api_key.to_s.dup.freeze
       @version_segment = version_segment.to_s
       @base_url = base_url.to_s.sub(%r{/+\z}, '')
       @user_agent = user_agent || default_user_agent
@@ -104,9 +116,19 @@ module TesoteSdk
     end
 
     # opts:
-    #   :idempotency_key      → forwarded as Idempotency-Key (auto-gen for mutations)
+    #   :idempotency_key      → sent as Idempotency-Key, for tracing (auto-gen for mutations).
+    #                           The API does not deduplicate by it.
+    #   :retry_safe           → true when sending the request twice changes nothing on the
+    #                           server. Only such a request is sent again after a timeout, a
+    #                           lost connection, 502, 503 or 504. Default: true for a GET,
+    #                           false for a mutation.
     #   :cache                → false to bypass; { ttl: int } to enable TTL cache
-    #   :extra_headers        → hash of additional headers
+    #   :extra_headers        → hash of headers; one replaces the SDK's of the same name
+    #   :required_keys        → keys the answer must have, and not as nil. An answer without
+    #                           one raises a TransportError and is not cached. 'results[]' is
+    #                           a list of objects, 'account{}' an object, 'per_page#' a number
+    #                           of 1 or more, and 'results[].account_id' the key account_id of
+    #                           every entry of results.
     def request(method, path, query: nil, body: nil, opts: {})
       method_upper = method.to_s.upcase
       uri = build_uri(path, query)
@@ -126,8 +148,17 @@ module TesoteSdk
     RawResponse = Struct.new(:status, :body, :content_type, :content_disposition, :request_id, keyword_init: true)
 
     def request_raw(method, path, query: nil, body: nil, opts: {})
-      method_upper = method.to_s.upcase
-      uri = build_uri(path, query)
+      execute_raw(method.to_s.upcase, build_uri(path, query), body, opts)
+    end
+
+    # request_raw with the whole path given, version included.
+    def request_raw_unversioned(method, path, query: nil, body: nil, opts: {})
+      execute_raw(method.to_s.upcase, build_unversioned_uri(path, query), body, opts)
+    end
+
+    private
+
+    def execute_raw(method_upper, uri, body, opts)
       request_summary = build_request_summary(method_upper, uri, body)
       response, body_str, attempts = perform_with_retries(method_upper, uri, body, opts, request_summary)
 
@@ -148,12 +179,12 @@ module TesoteSdk
       raise ApiError.from_response(response, body_str, request_summary, attempts: attempts)
     end
 
-    private
-
     def execute_request(method_upper, uri, body, opts)
       cache_key = cache_key_for(method_upper, uri, opts)
+      required_keys = opts.fetch(:required_keys, [])
       cached = cache_lookup(method_upper, cache_key, opts)
-      return cached unless cached.nil?
+      # why: an entry stored by a call that required fewer keys is no answer to this one
+      return cached unless cached.nil? || Answers.missing_key(cached, required_keys)
 
       request_summary = build_request_summary(method_upper, uri, body)
       response, body_str, attempts = perform_with_retries(method_upper, uri, body, opts, request_summary)
@@ -163,9 +194,12 @@ module TesoteSdk
 
       status = response.code.to_i
       if status >= 200 && status < 300
-        parsed = parse_json(body_str)
-        cache_store(method_upper, cache_key, parsed, opts)
+        # why: the server has changed, whether or not this answer can be read
         bust_cache_for_mutation(method_upper, uri)
+        failed = { http_status: status, request_id: last_request_id, response_body: body_str,
+                   request_summary: request_summary, attempts: attempts }
+        parsed = parse_json(body_str, required_keys, failed)
+        cache_store(method_upper, cache_key, parsed, opts)
         return parsed
       end
 
@@ -208,38 +242,56 @@ module TesoteSdk
 
     def perform_with_retries(method, uri, body, opts, request_summary)
       attempt = 0
+      mutation = MUTATING_METHODS.include?(method)
+      retry_safe = opts.fetch(:retry_safe, !mutation)
       idempotency_key = opts[:idempotency_key]
-      if MUTATING_METHODS.include?(method) && idempotency_key.nil?
-        idempotency_key = SecureRandom.uuid
-      end
+      idempotency_key = SecureRandom.uuid if mutation && idempotency_key.nil?
 
       loop do
         attempt += 1
         begin
           response, body_str = send_once(method, uri, body, opts, idempotency_key)
-        rescue Net::OpenTimeout, Net::ReadTimeout => e
-          raise wrap_timeout(e, request_summary, attempt) if !retryable_network?(method) || attempt >= max_attempts
+        rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout, Errno::ETIMEDOUT => e
+          raise wrap_timeout(e, request_summary, attempt) if !retry_safe || attempt >= max_attempts
 
           sleep_for(backoff_delay(attempt))
           next
         rescue OpenSSL::SSL::SSLError => e
           raise TlsError.new("TLS error: #{e.message}", request_summary: request_summary, attempts: attempt, cause: e)
         rescue Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::EHOSTUNREACH,
-               Errno::ENETUNREACH, SocketError, EOFError => e
-          raise wrap_network(e, request_summary, attempt) if attempt >= max_attempts
+               Errno::ENETUNREACH, Errno::EPIPE, SocketError, IOError,
+               Net::HTTPBadResponse, Net::ProtocolError => e
+          raise wrap_network(e, request_summary, attempt) if !retry_safe || attempt >= max_attempts
 
           sleep_for(backoff_delay(attempt))
           next
         end
 
-        status = response.code.to_i
-        if RETRYABLE_STATUSES.include?(status) && attempt < max_attempts
-          sleep_for(retry_after_for(response, attempt))
+        wait = attempt < max_attempts ? wait_before_retry(response, body_str, retry_safe, attempt) : nil
+        if wait
+          sleep_for(wait)
           next
         end
 
         return [response, body_str, attempt]
       end
+    end
+
+    # Seconds until the same request may go out again after this answer; nil when it may not.
+    #
+    # 429 means the API refused the request before acting on it. After 502, 503 and 504 it may
+    # have acted, so only a request that is safe to repeat goes again.
+    def wait_before_retry(response, body_str, retry_safe, attempt)
+      status = response.code.to_i
+      return unless RETRYABLE_STATUSES.include?(status) && (retry_safe || status == 429)
+
+      envelope = ApiError.envelope(body_str)
+      return if NEVER_RETRIED_CODES.include?(envelope['error_code'])
+
+      wait = ApiError.retry_wait(response, envelope['retry_after'])
+      return backoff_delay(attempt) if wait.nil?
+
+      wait if wait <= MAX_RETRY_AFTER
     end
 
     def send_once(method, uri, body, opts, idempotency_key)
@@ -248,6 +300,8 @@ module TesoteSdk
       http.use_ssl = (uri.scheme == 'https')
       http.open_timeout = open_timeout
       http.read_timeout = read_timeout
+      # why: Net::HTTP repeats some requests on its own; perform_with_retries decides that here
+      http.max_retries = 0
 
       log(:request, method: method, path: uri.request_uri, headers: redact_headers(request_obj))
       response = http.request(request_obj)
@@ -271,9 +325,10 @@ module TesoteSdk
       req['User-Agent'] = user_agent
       req['Idempotency-Key'] = idempotency_key if idempotency_key
       apply_extra_headers(req, opts[:extra_headers])
-      if MUTATING_METHODS.include?(method) && !body.nil?
+      if MUTATING_METHODS.include?(method)
+        # why: the API answers 415 to a mutation without it, an empty one included
         req['Content-Type'] = 'application/json'
-        req.body = body.is_a?(String) ? body : JSON.generate(body)
+        req.body = body.is_a?(String) ? body : JSON.generate(body) unless body.nil?
       end
       req
     end
@@ -282,13 +337,6 @@ module TesoteSdk
       return if headers.nil?
 
       headers.each { |k, v| req[k.to_s] = v.to_s }
-    end
-
-    def retryable_network?(method)
-      # why: only retry timeouts on idempotent methods unless an idempotency key was sent
-      return true if %w[GET HEAD OPTIONS PUT DELETE].include?(method)
-
-      false
     end
 
     def wrap_network(error, request_summary, attempts)
@@ -309,13 +357,6 @@ module TesoteSdk
       capped = [base_delay * (2**(attempt - 1)), max_delay].min
       jitter = @randomizer.call(capped)
       [capped + jitter, max_delay].min
-    end
-
-    def retry_after_for(response, attempt)
-      header = response['retry-after'] || response['Retry-After']
-      return Integer(header) if header && header.match?(/\A\d+\z/)
-
-      backoff_delay(attempt)
     end
 
     def sleep_for(seconds)
@@ -345,60 +386,19 @@ module TesoteSdk
       nil
     end
 
-    def parse_json(body_str)
-      return nil if body_str.nil? || body_str.empty?
+    # Raises on a success body that is not JSON or lacks a required key: half an answer is not
+    # an empty one. `failed` are the fields of the error.
+    def parse_json(body_str, required_keys, failed)
+      parsed = body_str.empty? ? nil : JSON.parse(body_str)
+      missing = Answers.missing_key(parsed, required_keys)
+      return parsed if missing.nil?
 
-      JSON.parse(body_str)
-    rescue JSON::ParserError
-      body_str
-    end
-
-    def build_request_summary(method, uri, body)
-      {
-        method: method,
-        path: uri.path,
-        query: redact_query(uri.query),
-        body_shape: describe_body_shape(body)
-      }
-    end
-
-    def redact_query(query_string)
-      return nil if query_string.nil? || query_string.empty?
-
-      URI.decode_www_form(query_string).to_h { |(k, v)| [k, redact_secret_value(k, v)] }
-    end
-
-    def redact_secret_value(key, value)
-      return '[REDACTED]' if key.to_s.match?(/key|token|secret|password/i)
-
-      value
-    end
-
-    def redact_headers(req)
-      req.each_capitalized.to_h do |key, value|
-        if key.casecmp('authorization').zero?
-          [key, redact_bearer(value)]
-        else
-          [key, value]
-        end
-      end
-    end
-
-    def redact_bearer(value)
-      return value unless value.is_a?(String) && value.start_with?('Bearer ')
-
-      token = value.sub(/\ABearer\s+/, '')
-      last4 = token[-4..] || ''
-      "Bearer ****#{last4}"
-    end
-
-    def describe_body_shape(body)
-      return nil if body.nil?
-      return { type: 'string', bytes: body.bytesize } if body.is_a?(String)
-      return { type: 'array', items: body.size } if body.is_a?(Array)
-      return { type: 'hash', keys: body.keys.map(&:to_s) } if body.is_a?(Hash)
-
-      { type: body.class.name }
+      summary = failed[:request_summary]
+      raise TransportError.new("#{summary[:method]} #{summary[:path]} answered without a valid \"#{missing}\"",
+                               error_code: 'INVALID_RESPONSE', **failed)
+    rescue JSON::ParserError => e
+      raise TransportError.new("the API answered #{failed[:http_status]} with a body that is not valid JSON",
+                               error_code: 'INVALID_RESPONSE', cause: e, **failed)
     end
 
     def cache_key_for(method, uri, opts)
@@ -407,7 +407,10 @@ module TesoteSdk
       return nil if opts[:cache] == false
       return nil unless opts[:cache].is_a?(Hash)
 
-      [method, uri.path, uri.query.to_s, api_key_fingerprint].join('|')
+      # why: a cache backend can be shared by clients of different keys; the digest of what is
+      # sent keeps their answers apart without storing a key
+      authorization = build_request(method, uri, nil, opts, nil)['Authorization']
+      [method, uri.to_s, Digest::SHA256.hexdigest(authorization)].join('|')
     end
 
     def cache_lookup(_method, cache_key, opts)
@@ -434,14 +437,6 @@ module TesoteSdk
       return unless cache_backend.respond_to?(:clear)
 
       cache_backend.clear
-    end
-
-    def api_key_fingerprint
-      # why: avoid cross-tenant cache bleed; do not store the raw key
-      @api_key_fingerprint ||= begin
-        last4 = api_key[-4..] || api_key
-        "key-#{last4}"
-      end
     end
 
     def log(event, payload)

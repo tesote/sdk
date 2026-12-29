@@ -5,9 +5,6 @@ import (
 	tesote "github.com/tesote/sdk/go"
 )
 
-// pathPrefix is the URL prefix every v2 request uses.
-const pathPrefix = "/v2"
-
 // V2Client groups v2 resource services.
 type V2Client struct {
 	transport *tesote.Client
@@ -28,9 +25,9 @@ func New(t *tesote.Client) *V2Client {
 		Accounts:          &AccountsService{client: t},
 		Transactions:      &TransactionsService{client: t},
 		SyncSessions:      &SyncSessionsService{client: t},
-		TransactionOrders: &TransactionOrdersService{client: t},
-		Batches:           &BatchesService{client: t},
-		PaymentMethods:    &PaymentMethodsService{client: t},
+		TransactionOrders: &TransactionOrdersService{},
+		Batches:           &BatchesService{},
+		PaymentMethods:    &PaymentMethodsService{},
 		Status:            &StatusService{client: t},
 	}
 }

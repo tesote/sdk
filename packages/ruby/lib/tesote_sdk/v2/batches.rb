@@ -1,71 +1,32 @@
+require_relative 'removed'
+
 module TesoteSdk
   module V2
+    # @deprecated The API no longer has these endpoints: every method raises EndpointRemovedError.
+    # rubocop:disable-next Lint/UnusedMethodArgument -- the signatures stay as they were
     class Batches
       def initialize(transport)
         @transport = transport
       end
 
-      # POST /v2/accounts/{id}/batches
-      # `orders` is an array of order hashes (per spec).
       def create(account_id, orders:, opts: {})
-        raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
-        raise ArgumentError, 'orders is required' if orders.nil? || orders.empty?
-
-        payload = { orders: orders }
-        body = @transport.request('POST', "accounts/#{account_id}/batches", body: payload, opts: opts)
-        Models::BatchCreateResult.from_hash(body)
+        raise Removed.error('batches.create')
       end
 
-      # GET /v2/accounts/{id}/batches/{batch_id}
       def get(account_id, batch_id, opts: {})
-        raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
-        raise ArgumentError, 'batch_id is required' if batch_id.nil? || batch_id.to_s.empty?
-
-        body = @transport.request('GET', "accounts/#{account_id}/batches/#{batch_id}", opts: opts)
-        Models::BatchSummary.from_hash(body)
+        raise Removed.error('batches.get')
       end
 
-      # POST /v2/accounts/{id}/batches/{batch_id}/approve
       def approve(account_id, batch_id, opts: {})
-        raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
-        raise ArgumentError, 'batch_id is required' if batch_id.nil? || batch_id.to_s.empty?
-
-        body = @transport.request(
-          'POST',
-          "accounts/#{account_id}/batches/#{batch_id}/approve",
-          body: {},
-          opts: opts
-        )
-        Models::BatchApproveResult.from_hash(body)
+        raise Removed.error('batches.approve')
       end
 
-      # POST /v2/accounts/{id}/batches/{batch_id}/submit
       def submit(account_id, batch_id, token: nil, opts: {})
-        raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
-        raise ArgumentError, 'batch_id is required' if batch_id.nil? || batch_id.to_s.empty?
-
-        payload = token.nil? ? {} : { token: token }
-        body = @transport.request(
-          'POST',
-          "accounts/#{account_id}/batches/#{batch_id}/submit",
-          body: payload,
-          opts: opts
-        )
-        Models::BatchSubmitResult.from_hash(body)
+        raise Removed.error('batches.submit')
       end
 
-      # POST /v2/accounts/{id}/batches/{batch_id}/cancel
       def cancel(account_id, batch_id, opts: {})
-        raise ArgumentError, 'account_id is required' if account_id.nil? || account_id.to_s.empty?
-        raise ArgumentError, 'batch_id is required' if batch_id.nil? || batch_id.to_s.empty?
-
-        body = @transport.request(
-          'POST',
-          "accounts/#{account_id}/batches/#{batch_id}/cancel",
-          body: {},
-          opts: opts
-        )
-        Models::BatchCancelResult.from_hash(body)
+        raise Removed.error('batches.cancel')
       end
     end
   end

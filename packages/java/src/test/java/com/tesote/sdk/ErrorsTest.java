@@ -2,6 +2,7 @@ package com.tesote.sdk;
 
 import com.tesote.sdk.errors.AccountDisabledException;
 import com.tesote.sdk.errors.AccountNotFoundException;
+import com.tesote.sdk.errors.AccountNotSyncableException;
 import com.tesote.sdk.errors.ApiException;
 import com.tesote.sdk.errors.ApiKeyRevokedException;
 import com.tesote.sdk.errors.BankConnectionNotFoundException;
@@ -10,6 +11,8 @@ import com.tesote.sdk.errors.BankUnderMaintenanceException;
 import com.tesote.sdk.errors.BatchNotFoundException;
 import com.tesote.sdk.errors.BatchValidationException;
 import com.tesote.sdk.errors.ErrorDispatcher;
+import com.tesote.sdk.errors.ForbiddenAccountScopeException;
+import com.tesote.sdk.errors.ForbiddenActionScopeException;
 import com.tesote.sdk.errors.HistorySyncForbiddenException;
 import com.tesote.sdk.errors.InternalErrorException;
 import com.tesote.sdk.errors.InvalidCountException;
@@ -18,10 +21,12 @@ import com.tesote.sdk.errors.InvalidDateRangeException;
 import com.tesote.sdk.errors.InvalidLimitException;
 import com.tesote.sdk.errors.InvalidOrderStateException;
 import com.tesote.sdk.errors.InvalidQueryException;
+import com.tesote.sdk.errors.InvalidStatusException;
 import com.tesote.sdk.errors.MissingDateRangeException;
 import com.tesote.sdk.errors.MutationDuringPaginationException;
 import com.tesote.sdk.errors.NotFoundException;
 import com.tesote.sdk.errors.PaymentMethodNotFoundException;
+import com.tesote.sdk.errors.QueryTimeoutException;
 import com.tesote.sdk.errors.RateLimitExceededException;
 import com.tesote.sdk.errors.RequestSummary;
 import com.tesote.sdk.errors.ServiceUnavailableException;
@@ -52,6 +57,17 @@ class ErrorsTest {
     private static ApiException dispatch(String code, int status) {
         return ErrorDispatcher.dispatch("msg", code, status, "req_1", "err_1",
                 null, "{}", summary(), 1, null);
+    }
+
+    @Test
+    void theCodesOfV2Map() {
+        assertInstanceOf(QueryTimeoutException.class, dispatch("QUERY_TIMEOUT", 503));
+        assertInstanceOf(ServiceUnavailableException.class, dispatch("QUERY_TIMEOUT", 503));
+        assertInstanceOf(InvalidStatusException.class, dispatch("INVALID_STATUS", 400));
+        assertInstanceOf(ForbiddenAccountScopeException.class, dispatch("FORBIDDEN_ACCOUNT_SCOPE", 403));
+        assertInstanceOf(ForbiddenActionScopeException.class, dispatch("FORBIDDEN_ACTION_SCOPE", 403));
+        assertInstanceOf(AccountNotSyncableException.class, dispatch("ACCOUNT_NOT_SYNCABLE", 422));
+        assertInstanceOf(UnprocessableContentException.class, dispatch("ACCOUNT_NOT_SYNCABLE", 422));
     }
 
     @Test

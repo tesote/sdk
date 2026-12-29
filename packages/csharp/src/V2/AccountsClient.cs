@@ -12,8 +12,6 @@ namespace Tesote.Sdk.V2;
 /// </summary>
 public sealed class AccountsClient
 {
-    private const string BasePath = "/v2/accounts";
-
     private readonly Transport _transport;
 
     internal AccountsClient(Transport transport)
@@ -29,40 +27,37 @@ public sealed class AccountsClient
         string? sort = null,
         CancellationToken ct = default)
     {
-        var query = new QueryBuilder()
-            .Add("page", page)
-            .Add("per_page", perPage)
-            .Add("include", include)
-            .Add("sort", sort)
-            .BuildOrNull();
-
-        var opts = RequestOptions.Get(BasePath);
-        opts.Query = query;
-        opts.CacheTtl = TimeSpan.FromMinutes(1);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<AccountListResponse>(node);
+        var operation = new Operation("GET /v2/accounts")
+        {
+            Params = new Params()
+                .Add("page", page)
+                .Add("per_page", perPage)
+                .Add("include", include)
+                .Add("sort", sort),
+            CacheTtl = TimeSpan.FromMinutes(1),
+        };
+        return await operation.ReadAsync<AccountListResponse>(_transport, ct).ConfigureAwait(false);
     }
 
     /// <summary>Fetch a single account by id.</summary>
     public async Task<Account> GetAsync(string accountId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(accountId);
-        var opts = RequestOptions.Get(BasePath + "/" + Uri.EscapeDataString(accountId));
-        opts.CacheTtl = TimeSpan.FromMinutes(5);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<Account>(node);
+        var operation = new Operation("GET /v2/accounts/{account_id}", accountId) { CacheTtl = TimeSpan.FromMinutes(5) };
+        return await operation.ReadFromAsync<Account>(_transport, "account", ct).ConfigureAwait(false);
     }
 
-    /// <summary>Trigger a bank sync for an account. Returns the started sync session metadata.</summary>
+    /// <summary>
+    /// Start a bank sync of an account; read <see cref="SyncSessionsClient"/> for the outcome. It opens a
+    /// session at the bank, so it is not sent again when its answer is lost.
+    /// </summary>
     public async Task<SyncStartResponse> SyncAsync(
         string accountId,
         string? idempotencyKey = null,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(accountId);
-        var path = BasePath + "/" + Uri.EscapeDataString(accountId) + "/sync";
-        var opts = Requests.Json("POST", path, body: null, idempotencyKey: idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<SyncStartResponse>(node);
+        var operation = new Operation("POST /v2/accounts/{account_id}/sync", accountId) { IdempotencyKey = idempotencyKey };
+        return await operation.ReadAsync<SyncStartResponse>(_transport, ct).ConfigureAwait(false);
     }
 }

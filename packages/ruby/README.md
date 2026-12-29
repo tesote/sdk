@@ -6,7 +6,7 @@ Official Ruby SDK for the [equipo.tesote.com](https://equipo.tesote.com) API.
 - Ruby >= 3.0.
 - Versioned clients side-by-side: `V1::Client`, `V2::Client`.
 - Typed errors per `error_code`.
-- Transport owns retries, rate-limit awareness, idempotency keys, opt-in TTL caching.
+- Transport owns retries, rate-limit awareness, opt-in TTL caching per API key.
 
 End-user docs: <https://www.tesote.com/docs/sdk/ruby> (canonical).
 
@@ -37,7 +37,7 @@ client.last_request_id  # => "req_..."
 ```ruby
 TesoteSdk::V2::Client.new(
   api_key: ENV.fetch('TESOTE_API_KEY'),
-  base_url: 'https://equipo-staging.tesote.com/api',
+  base_url: 'https://demo.tesote.com/api',
   user_agent: 'MyApp/1.2.3',
   open_timeout: 5,
   read_timeout: 30,
@@ -68,6 +68,10 @@ end
 ## Polling model
 
 v1 and v2 are poll-based. See the [Implementation Checklist on tesote.com](https://www.tesote.com/docs/sdk/ruby).
+
+## Transaction orders, batches, payment methods
+
+The API no longer has them, and no other endpoints replace them. `client.transaction_orders`, `client.batches` and `client.payment_methods` stay, and every method raises `EndpointRemovedError` without a request.
 
 ## Development
 

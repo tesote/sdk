@@ -73,8 +73,28 @@ export interface RequestOptions {
   path: string;
   query?: Record<string, string | number | boolean | null | undefined>;
   body?: unknown;
+  /** An `Authorization` here is not sent: the API key of the client is. */
   headers?: Record<string, string>;
+  /**
+   * Sent as `Idempotency-Key`, for tracing. The API does not deduplicate by it, so it does not
+   * make a request safe to repeat; see `retrySafe`.
+   */
   idempotencyKey?: string;
+  /**
+   * True when sending the request twice changes nothing on the server. Only such a request is
+   * sent again after a timeout, a lost connection, 502, 503 or 504. Default: true for a read
+   * (GET, HEAD), false for the rest.
+   */
+  retrySafe?: boolean;
+  /** `text` returns the body as it came, from the cache too. `auto` (default) parses a JSON one. */
+  responseType?: 'auto' | 'text';
+  /**
+   * Keys the answer must have, and not as null. With them the body has to be JSON, whatever media
+   * type the answer names. An answer without one raises a TransportError and is not cached.
+   * `results[]` is a list of objects, `account{}` an object, `per_page#` a number of 1 or more, and
+   * `results[].account_id` the key `account_id` of every entry of `results`. Not used with `text`.
+   */
+  requiredKeys?: readonly string[];
   cache?: CacheOptions | false;
   /** Override for read timeout on this single call. */
   readTimeout?: number;

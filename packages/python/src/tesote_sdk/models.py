@@ -10,7 +10,7 @@ PEP 585 builtin generics in annotations).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional
 
 
@@ -168,13 +168,18 @@ class TransactionCategory:
 @dataclass(frozen=True)
 class Counterparty:
     name: Optional[str]
+    # The API sends no id with a transaction; ``external_identifier`` is your own one.
     id: Optional[str] = None
+    external_identifier: Optional[str] = None
+    email: Optional[str] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Counterparty:
         return cls(
             name=_as_str(data.get("name")),
             id=_as_str(data.get("id")),
+            external_identifier=_as_str(data.get("external_identifier")),
+            email=_as_str(data.get("email")),
         )
 
 
@@ -189,6 +194,8 @@ class TransactionData:
     note: Optional[str]
     external_service_id: Optional[str]
     running_balance_cents: Optional[int]
+    # A second description, from the banks that give one.
+    description_2: Optional[str] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> TransactionData:
@@ -202,6 +209,7 @@ class TransactionData:
             note=_as_str(data.get("note")),
             external_service_id=_as_str(data.get("external_service_id")),
             running_balance_cents=_as_int(data.get("running_balance_cents")),
+            description_2=_as_str(data.get("description_2")),
         )
 
 
@@ -238,6 +246,29 @@ class Transaction:
 
 
 @dataclass(frozen=True)
+class SyncIntercompanyTransfer:
+    """The intercompany transfer a movement is one side of."""
+
+    id: Optional[str]
+    status: Optional[str]
+    direction: Optional[str]
+    counterpart_transaction_id: Optional[str]
+    counterpart_label: Optional[str]
+    counterpart_bank_name: Optional[str]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SyncIntercompanyTransfer:
+        return cls(
+            id=_as_str(data.get("id")),
+            status=_as_str(data.get("status")),
+            direction=_as_str(data.get("direction")),
+            counterpart_transaction_id=_as_str(data.get("counterpart_transaction_id")),
+            counterpart_label=_as_str(data.get("counterpart_label")),
+            counterpart_bank_name=_as_str(data.get("counterpart_bank_name")),
+        )
+
+
+@dataclass(frozen=True)
 class SyncTransaction:
     transaction_id: Optional[str]
     account_id: Optional[str]
@@ -251,9 +282,12 @@ class SyncTransaction:
     pending: Optional[bool]
     category: List[str] = field(default_factory=list)
     running_balance_cents: Optional[int] = None
+    description_2: Optional[str] = None
+    intercompany_transfer: Optional[SyncIntercompanyTransfer] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> SyncTransaction:
+        transfer = data.get("intercompany_transfer")
         cats = [str(c) for c in _as_list(data.get("category")) if isinstance(c, str)]
         return cls(
             transaction_id=_as_str(data.get("transaction_id")),
@@ -268,6 +302,12 @@ class SyncTransaction:
             pending=_as_bool(data.get("pending")),
             category=cats,
             running_balance_cents=_as_int(data.get("running_balance_cents")),
+            description_2=_as_str(data.get("description_2")),
+            intercompany_transfer=(
+                SyncIntercompanyTransfer.from_dict(transfer)
+                if isinstance(transfer, dict)
+                else None
+            ),
         )
 
 
@@ -291,6 +331,10 @@ class SyncDelta:
     removed: List[RemovedSyncTransaction]
     next_cursor: Optional[str]
     has_more: bool
+    # The position this page was read from, and how the API found it: ``explicit``,
+    # ``stored``, ``window_anchor`` or ``beginning``.
+    cursor_used: Optional[str] = None
+    cursor_resolved_from: Optional[str] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> SyncDelta:
@@ -316,6 +360,8 @@ class SyncDelta:
             removed=removed,
             next_cursor=_as_str(data.get("next_cursor")),
             has_more=bool(has_more_value) if has_more_value is not None else False,
+            cursor_used=_as_str(data.get("cursor_used")),
+            cursor_resolved_from=_as_str(data.get("cursor_resolved_from")),
         )
 
 
@@ -584,15 +630,30 @@ class SyncSession:
 
 
 @dataclass(frozen=True)
+class BalanceSync:
+    """The separate sync of the balance: ``started``, ``in_progress`` or ``unavailable``."""
+
+    status: Optional[str]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BalanceSync:
+        return cls(status=_as_str(data.get("status")))
+
+
+@dataclass(frozen=True)
 class AccountSyncStarted:
     message: Optional[str]
     sync_session_id: Optional[str]
     status: Optional[str]
     started_at: Optional[str]
+    # None when the balance comes with the movements.
+    balance_sync: Optional[BalanceSync] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> AccountSyncStarted:
+        balance = data.get("balance_sync")
         return cls(
+            balance_sync=BalanceSync.from_dict(balance) if isinstance(balance, dict) else None,
             message=_as_str(data.get("message")),
             sync_session_id=_as_str(data.get("sync_session_id")),
             status=_as_str(data.get("status")),
@@ -765,10 +826,20 @@ class PageInfo:
 
 @dataclass(frozen=True)
 class CursorInfo:
+    """Position in a list of transactions.
+
+    A bulk answer pages by number, so it has ``current_page``, ``total_pages`` and
+    ``total_count`` in place of the two ids; there ``has_more`` is true when the page is
+    full, so the last one can be empty.
+    """
+
     has_more: bool
     per_page: Optional[int]
     after_id: Optional[str]
     before_id: Optional[str]
+    current_page: Optional[int] = None
+    total_pages: Optional[int] = None
+    total_count: Optional[int] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> CursorInfo:
@@ -778,6 +849,9 @@ class CursorInfo:
             per_page=_as_int(data.get("per_page")),
             after_id=_as_str(data.get("after_id")),
             before_id=_as_str(data.get("before_id")),
+            current_page=_as_int(data.get("current_page")),
+            total_pages=_as_int(data.get("total_pages")),
+            total_count=_as_int(data.get("total_count")),
         )
 
 
@@ -807,6 +881,8 @@ class TransactionList:
     total: Optional[int]
     transactions: List[Transaction]
     pagination: Optional[CursorInfo]
+    # v2 only. True when the count stopped at the API's cap: there are at least ``total``.
+    total_capped: bool = False
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> TransactionList:
@@ -820,6 +896,7 @@ class TransactionList:
             total=_as_int(data.get("total")),
             transactions=txns,
             pagination=CursorInfo.from_dict(page) if isinstance(page, dict) else None,
+            total_capped=bool(_as_bool(data.get("total_capped"))),
         )
 
 
@@ -828,6 +905,8 @@ class BulkAccountResult:
     account_id: Optional[str]
     transactions: List[Transaction]
     pagination: Optional[CursorInfo]
+    # Transactions on this page; pagination.total_count counts all of them.
+    total: Optional[int] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> BulkAccountResult:
@@ -837,10 +916,15 @@ class BulkAccountResult:
             if isinstance(t, dict)
         ]
         page = data.get("pagination")
+        info = CursorInfo.from_dict(page) if isinstance(page, dict) else None
+        if info is not None and not info.has_more:
+            full = info.per_page is not None and len(txns) >= info.per_page
+            info = replace(info, has_more=full)
         return cls(
             account_id=_as_str(data.get("account_id")),
             transactions=txns,
-            pagination=CursorInfo.from_dict(page) if isinstance(page, dict) else None,
+            pagination=info,
+            total=_as_int(data.get("total")),
         )
 
 
@@ -852,16 +936,38 @@ class BulkResult:
     def from_dict(cls, data: Mapping[str, Any]) -> BulkResult:
         items = [
             BulkAccountResult.from_dict(b)
-            for b in _as_list(data.get("bulk_results"))
+            for b in _as_list(data.get("results") or data.get("bulk_results"))
             if isinstance(b, dict)
         ]
         return cls(bulk_results=items)
 
 
 @dataclass(frozen=True)
+class SearchPageInfo:
+    page: Optional[int]
+    per_page: Optional[int]
+    total_pages: Optional[int]
+    total_count: Optional[int]
+    # True when the count stopped at the API's cap: there are at least ``total_count``.
+    total_capped: bool
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SearchPageInfo:
+        return cls(
+            page=_as_int(data.get("page")),
+            per_page=_as_int(data.get("per_page")),
+            total_pages=_as_int(data.get("total_pages")),
+            total_count=_as_int(data.get("total_count")),
+            total_capped=bool(_as_bool(data.get("total_capped"))),
+        )
+
+
+@dataclass(frozen=True)
 class SearchResult:
     transactions: List[Transaction]
+    # The same number as ``pagination.total_count``.
     total: Optional[int]
+    pagination: Optional[SearchPageInfo] = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> SearchResult:
@@ -870,32 +976,50 @@ class SearchResult:
             for t in _as_list(data.get("transactions"))
             if isinstance(t, dict)
         ]
-        return cls(
-            transactions=txns,
-            total=_as_int(data.get("total")),
-        )
+        page = data.get("pagination")
+        if not isinstance(page, dict):
+            return cls(transactions=txns, total=_as_int(data.get("total")))
+        pagination = SearchPageInfo.from_dict(page)
+        return cls(transactions=txns, total=pagination.total_count, pagination=pagination)
 
 
 @dataclass(frozen=True)
 class SyncSessionList:
+    """One page of sync sessions.
+
+    The API sends the sessions and ``total``, how many are on this page; ``limit`` and
+    ``offset`` are the ones of the request. ``has_more`` is true when the page is full, so
+    the next one can be empty.
+    """
+
     sync_sessions: List[SyncSession]
     limit: Optional[int]
     offset: Optional[int]
     has_more: bool
+    total: Optional[int] = None
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> SyncSessionList:
+    def from_dict(
+        cls,
+        data: Mapping[str, Any],
+        *,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> SyncSessionList:
         sessions = [
             SyncSession.from_dict(s)
-            for s in _as_list(data.get("sync_sessions"))
+            for s in _as_list(data.get("sessions") or data.get("sync_sessions"))
             if isinstance(s, dict)
         ]
-        has_more_value = _as_bool(data.get("has_more"))
+        has_more = _as_bool(data.get("has_more"))
+        if has_more is None:
+            has_more = limit is not None and len(sessions) >= limit
         return cls(
             sync_sessions=sessions,
-            limit=_as_int(data.get("limit")),
-            offset=_as_int(data.get("offset")),
-            has_more=bool(has_more_value) if has_more_value is not None else False,
+            limit=_as_int(data.get("limit")) if limit is None else limit,
+            offset=_as_int(data.get("offset")) if offset is None else offset,
+            has_more=has_more,
+            total=_as_int(data.get("total")),
         )
 
 
@@ -952,6 +1076,7 @@ __all__ = [
     "AccountLegalEntity",
     "AccountList",
     "AccountSyncStarted",
+    "BalanceSync",
     "BatchApproveResult",
     "BatchCancelResult",
     "BatchCreateResult",
@@ -969,9 +1094,11 @@ __all__ = [
     "PaymentMethodAccountRef",
     "PaymentMethodList",
     "RemovedSyncTransaction",
+    "SearchPageInfo",
     "SearchResult",
     "StatusResponse",
     "SyncDelta",
+    "SyncIntercompanyTransfer",
     "SyncSession",
     "SyncSessionError",
     "SyncSessionList",

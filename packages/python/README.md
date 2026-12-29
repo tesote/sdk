@@ -19,8 +19,8 @@ from tesote_sdk import V2Client
 
 client = V2Client(api_key="sk_live_...")
 
-for account in client.accounts.list():
-    print(account["id"])
+for account in client.accounts.list().accounts:
+    print(account.id)
 ```
 
 Mix versions in the same process when you need to:
@@ -61,16 +61,20 @@ Configured at the client; resource modules never reimplement them:
 
 | Concern | Default |
 |---|---|
-| Retries | 3 attempts, exp backoff + jitter, base 250ms, cap 8s, retry on 429/502/503/504 + network errors |
+| Retries | 3 attempts, exp backoff + jitter, base 250ms, cap 8s. 429: every request. 502/503/504, timeouts and network errors: only a request that is safe to repeat |
 | Timeouts | connect 5s, read 30s |
-| Idempotency | auto `Idempotency-Key` UUIDv4 on POST/PUT/PATCH/DELETE |
+| Idempotency | auto `Idempotency-Key` UUIDv4 on POST/PUT/PATCH/DELETE, for tracing: the API does not read it |
 | Rate limits | `client.last_rate_limit` after every request |
-| Cache | opt-in TTL LRU via `cache_ttl=` per call; pluggable `CacheBackend` |
+| Cache | opt-in TTL LRU via `cache_ttl=` per call, separate per API key; pluggable `CacheBackend` |
 | Logging | optional callback, `Authorization` always redacted |
 
 ## Polling model (v1, v2)
 
 The platform is poll-based. Use `accounts.sync(...)` (v2) to trigger a refresh, then poll `accounts.get(...)` until the data settles.
+
+## Transaction orders, batches, payment methods
+
+The API no longer has them, and no other endpoints replace them. `client.transaction_orders`, `client.batches` and `client.payment_methods` stay, and every method raises `EndpointRemovedError` without a request.
 
 ## Versioning
 

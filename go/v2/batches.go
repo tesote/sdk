@@ -7,9 +7,10 @@ import (
 )
 
 // BatchesService groups v2 batch endpoints.
-type BatchesService struct {
-	client *tesote.Client
-}
+//
+// Deprecated: the API no longer has them. Every method returns a
+// *tesote.EndpointRemovedError.
+type BatchesService struct{}
 
 // BatchOrderInput is one entry in the orders array of a batch create.
 type BatchOrderInput struct {
@@ -28,33 +29,14 @@ type BatchCreateOptions struct {
 	IdempotencyKey string
 }
 
-// Create creates a batch of transaction orders.
-// POST /v2/accounts/{id}/batches.
-func (s *BatchesService) Create(ctx context.Context, accountID string, opts BatchCreateOptions) (*tesote.BatchCreateResponse, error) {
-	body := map[string]any{"orders": opts.Orders}
-	out := &tesote.BatchCreateResponse{}
-	_, err := s.client.Do(ctx, "POST", pathPrefix+"/accounts/"+accountID+"/batches", tesote.RequestOptions{
-		Body:           body,
-		IdempotencyKey: opts.IdempotencyKey,
-		Out:            out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+// Create returns a *tesote.EndpointRemovedError.
+func (*BatchesService) Create(_ context.Context, _ string, _ BatchCreateOptions) (*tesote.BatchCreateResponse, error) {
+	return nil, removed("Batches.Create")
 }
 
-// Show fetches a batch summary.
-// GET /v2/accounts/{id}/batches/{batch_id}.
-func (s *BatchesService) Show(ctx context.Context, accountID, batchID string) (*tesote.BatchSummary, error) {
-	out := &tesote.BatchSummary{}
-	_, err := s.client.Do(ctx, "GET", pathPrefix+"/accounts/"+accountID+"/batches/"+batchID, tesote.RequestOptions{
-		Out: out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+// Show returns a *tesote.EndpointRemovedError.
+func (*BatchesService) Show(_ context.Context, _, _ string) (*tesote.BatchSummary, error) {
+	return nil, removed("Batches.Show")
 }
 
 // BatchActionOptions tunes idempotency for batch state transitions.
@@ -62,18 +44,9 @@ type BatchActionOptions struct {
 	IdempotencyKey string
 }
 
-// Approve transitions all draft orders in the batch to pending_approval.
-// POST /v2/accounts/{id}/batches/{batch_id}/approve.
-func (s *BatchesService) Approve(ctx context.Context, accountID, batchID string, opts BatchActionOptions) (*tesote.BatchApproveResponse, error) {
-	out := &tesote.BatchApproveResponse{}
-	_, err := s.client.Do(ctx, "POST", pathPrefix+"/accounts/"+accountID+"/batches/"+batchID+"/approve", tesote.RequestOptions{
-		IdempotencyKey: opts.IdempotencyKey,
-		Out:            out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+// Approve returns a *tesote.EndpointRemovedError.
+func (*BatchesService) Approve(_ context.Context, _, _ string, _ BatchActionOptions) (*tesote.BatchApproveResponse, error) {
+	return nil, removed("Batches.Approve")
 }
 
 // BatchSubmitOptions is the body for POST .../batches/{id}/submit.
@@ -82,35 +55,12 @@ type BatchSubmitOptions struct {
 	IdempotencyKey string
 }
 
-// Submit enqueues all orders in the batch for bank submission.
-// POST /v2/accounts/{id}/batches/{batch_id}/submit.
-func (s *BatchesService) Submit(ctx context.Context, accountID, batchID string, opts BatchSubmitOptions) (*tesote.BatchSubmitResponse, error) {
-	body := map[string]any{}
-	if opts.Token != "" {
-		body["token"] = opts.Token
-	}
-	out := &tesote.BatchSubmitResponse{}
-	_, err := s.client.Do(ctx, "POST", pathPrefix+"/accounts/"+accountID+"/batches/"+batchID+"/submit", tesote.RequestOptions{
-		Body:           body,
-		IdempotencyKey: opts.IdempotencyKey,
-		Out:            out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+// Submit returns a *tesote.EndpointRemovedError.
+func (*BatchesService) Submit(_ context.Context, _, _ string, _ BatchSubmitOptions) (*tesote.BatchSubmitResponse, error) {
+	return nil, removed("Batches.Submit")
 }
 
-// Cancel cancels all eligible orders in the batch.
-// POST /v2/accounts/{id}/batches/{batch_id}/cancel.
-func (s *BatchesService) Cancel(ctx context.Context, accountID, batchID string, opts BatchActionOptions) (*tesote.BatchCancelResponse, error) {
-	out := &tesote.BatchCancelResponse{}
-	_, err := s.client.Do(ctx, "POST", pathPrefix+"/accounts/"+accountID+"/batches/"+batchID+"/cancel", tesote.RequestOptions{
-		IdempotencyKey: opts.IdempotencyKey,
-		Out:            out,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+// Cancel returns a *tesote.EndpointRemovedError.
+func (*BatchesService) Cancel(_ context.Context, _, _ string, _ BatchActionOptions) (*tesote.BatchCancelResponse, error) {
+	return nil, removed("Batches.Cancel")
 }

@@ -22,5 +22,26 @@ public record SyncTransaction(
         @JsonProperty("merchant_name") String merchantName,
         @JsonProperty("pending") Boolean pending,
         @JsonProperty("category") List<String> category,
-        @JsonProperty("running_balance_cents") Long runningBalanceCents
-) {}
+        @JsonProperty("running_balance_cents") Long runningBalanceCents,
+        @JsonProperty("description_2") String description2,
+        @JsonProperty("intercompany_transfer") IntercompanyTransfer intercompanyTransfer
+) {
+    /** Without {@code description2} and {@code intercompanyTransfer}. */
+    public SyncTransaction(String transactionId, String accountId, BigDecimal amount, String isoCurrencyCode,
+                           String unofficialCurrencyCode, String date, String datetime, String name,
+                           String merchantName, Boolean pending, List<String> category, Long runningBalanceCents) {
+        this(transactionId, accountId, amount, isoCurrencyCode, unofficialCurrencyCode, date, datetime, name,
+                merchantName, pending, category, runningBalanceCents, null, null);
+    }
+
+    /** The transfer between two of the workspace's own accounts that the transaction is one side of. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record IntercompanyTransfer(
+            @JsonProperty("id") String id,
+            @JsonProperty("status") String status,
+            @JsonProperty("direction") String direction,
+            @JsonProperty("counterpart_transaction_id") String counterpartTransactionId,
+            @JsonProperty("counterpart_label") String counterpartLabel,
+            @JsonProperty("counterpart_bank_name") String counterpartBankName
+    ) {}
+}

@@ -21,7 +21,8 @@ final class BulkResult
     public static function fromArray(array $data): self
     {
         $rows = [];
-        foreach ((is_array($data['bulk_results'] ?? null) ? $data['bulk_results'] : []) as $entry) {
+        $results = $data['results'] ?? $data['bulk_results'] ?? null;
+        foreach ((is_array($results) ? $results : []) as $entry) {
             if (is_array($entry)) {
                 $rows[] = BulkAccountResult::fromArray($entry);
             }

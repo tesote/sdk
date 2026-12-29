@@ -18,7 +18,7 @@ func TestSyncSessions_List_Pagination(t *testing.T) {
 		if q.Get("limit") != "10" || q.Get("offset") != "20" || q.Get("status") != "completed" {
 			t.Errorf("query = %q", r.URL.RawQuery)
 		}
-		_, _ = io.WriteString(w, `{"sync_sessions":[{"id":"s1","status":"completed","started_at":"x","completed_at":null,"transactions_synced":0,"accounts_count":1,"error":null,"performance":null}],"limit":10,"offset":20,"has_more":true}`)
+		_, _ = io.WriteString(w, `{"total":1,"sessions":[{"id":"s1","status":"completed","started_at":"x"}]}`)
 	}))
 	defer srv.Close()
 	c := v2.New(newClient(t, srv))
@@ -26,7 +26,7 @@ func TestSyncSessions_List_Pagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if !out.HasMore || len(out.SyncSessions) != 1 {
+	if out.HasMore || out.Limit != 10 || out.Offset != 20 || len(out.SyncSessions) != 1 {
 		t.Errorf("response = %+v", out)
 	}
 }

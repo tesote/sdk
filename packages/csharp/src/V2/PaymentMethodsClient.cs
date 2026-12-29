@@ -2,25 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Tesote.Sdk.Internal;
+using Tesote.Sdk.Errors;
 using Tesote.Sdk.Models;
 
 namespace Tesote.Sdk.V2;
 
-/// <summary>v2 payment-methods resource — list, get, create, update, soft-delete.</summary>
+/// <summary>Every method throws <see cref="EndpointRemovedException"/>.</summary>
+[Obsolete("The API no longer has these endpoints: every method throws EndpointRemovedException.")]
 public sealed class PaymentMethodsClient
 {
-    private const string BasePath = "/v2/payment_methods";
-
-    private readonly Transport _transport;
-
-    internal PaymentMethodsClient(Transport transport)
+    internal PaymentMethodsClient()
     {
-        _transport = transport;
     }
 
-    /// <summary>List payment methods (offset paginated). Soft-deleted entries are excluded.</summary>
-    public async Task<PaymentMethodListResponse> ListAsync(
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
+    public Task<PaymentMethodListResponse> ListAsync(
         int? limit = null,
         int? offset = null,
         string? methodType = null,
@@ -28,29 +24,11 @@ public sealed class PaymentMethodsClient
         string? counterpartyId = null,
         bool? verified = null,
         CancellationToken ct = default)
-    {
-        var query = new QueryBuilder()
-            .Add("limit", limit)
-            .Add("offset", offset)
-            .Add("method_type", methodType)
-            .Add("currency", currency)
-            .Add("counterparty_id", counterpartyId)
-            .Add("verified", verified)
-            .BuildOrNull();
-        var opts = RequestOptions.Get(BasePath);
-        opts.Query = query;
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<PaymentMethodListResponse>(node);
-    }
+        => Task.FromException<PaymentMethodListResponse>(Removed("ListAsync"));
 
-    /// <summary>Fetch a single payment method by id.</summary>
-    public async Task<PaymentMethod> GetAsync(string id, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(id);
-        var opts = RequestOptions.Get(BasePath + "/" + Uri.EscapeDataString(id));
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<PaymentMethod>(node);
-    }
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
+    public Task<PaymentMethod> GetAsync(string id, CancellationToken ct = default)
+        => Task.FromException<PaymentMethod>(Removed("GetAsync"));
 
     /// <summary>Counterparty stub accepted by create when no <c>counterparty_id</c> is provided.</summary>
     public sealed class CounterpartyInput
@@ -91,53 +69,25 @@ public sealed class PaymentMethodsClient
         public DetailsInput? Details { get; set; }
     }
 
-    /// <summary>Create a new payment method.</summary>
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
     public Task<PaymentMethod> CreateAsync(
         WriteRequest request,
         string? idempotencyKey = null,
-        CancellationToken ct = default) => Write("POST", BasePath, request, idempotencyKey, ct);
+        CancellationToken ct = default)
+        => Task.FromException<PaymentMethod>(Removed("CreateAsync"));
 
-    /// <summary>Patch an existing payment method.</summary>
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
     public Task<PaymentMethod> UpdateAsync(
         string id,
         WriteRequest request,
         string? idempotencyKey = null,
         CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(id);
-        return Write("PATCH", BasePath + "/" + Uri.EscapeDataString(id), request, idempotencyKey, ct);
-    }
+        => Task.FromException<PaymentMethod>(Removed("UpdateAsync"));
 
-    /// <summary>Soft-delete a payment method. 204 No Content on success.</summary>
-    public async Task DeleteAsync(string id, string? idempotencyKey = null, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(id);
-        var opts = Requests.Json("DELETE", BasePath + "/" + Uri.EscapeDataString(id), body: null, idempotencyKey: idempotencyKey);
-        await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-    }
+    /// <summary>Throws <see cref="EndpointRemovedException"/>.</summary>
+    public Task DeleteAsync(string id, string? idempotencyKey = null, CancellationToken ct = default)
+        => Task.FromException(Removed("DeleteAsync"));
 
-    private async Task<PaymentMethod> Write(string method, string path, WriteRequest request, string? idempotencyKey, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var inner = new Dictionary<string, object?>
-        {
-            ["method_type"] = request.MethodType,
-            ["currency"] = request.Currency,
-            ["label"] = request.Label,
-            ["counterparty_id"] = request.CounterpartyId,
-            ["counterparty"] = request.Counterparty is null ? null : new Dictionary<string, object?> { ["name"] = request.Counterparty.Name },
-            ["details"] = request.Details is null ? null : new Dictionary<string, object?>
-            {
-                ["bank_code"] = request.Details.BankCode,
-                ["account_number"] = request.Details.AccountNumber,
-                ["holder_name"] = request.Details.HolderName,
-                ["identification_type"] = request.Details.IdentificationType,
-                ["identification_number"] = request.Details.IdentificationNumber,
-            },
-        };
-        var body = new Dictionary<string, object?> { ["payment_method"] = inner };
-        var opts = Requests.Json(method, path, body, idempotencyKey);
-        var node = await _transport.RequestAsync(opts, ct).ConfigureAwait(false);
-        return Json.Deserialize<PaymentMethod>(node);
-    }
+    private static EndpointRemovedException Removed(string method)
+        => new($"PaymentMethods.{method}: the API no longer has this endpoint, and no other replaces it");
 }

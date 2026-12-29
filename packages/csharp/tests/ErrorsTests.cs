@@ -50,6 +50,18 @@ public sealed class ErrorsTests
         Assert.IsAssignableFrom<UnprocessableContentException>(ex);
     }
 
+    [Theory]
+    [InlineData("QUERY_TIMEOUT", 503, typeof(QueryTimeoutException))]
+    [InlineData("INVALID_STATUS", 400, typeof(InvalidStatusException))]
+    [InlineData("FORBIDDEN_ACCOUNT_SCOPE", 403, typeof(ForbiddenAccountScopeException))]
+    [InlineData("FORBIDDEN_ACTION_SCOPE", 403, typeof(ForbiddenActionScopeException))]
+    [InlineData("ACCOUNT_NOT_SYNCABLE", 422, typeof(AccountNotSyncableException))]
+    public void TheCodesOfV2Map(string code, int status, System.Type type) => Assert.IsType(type, Dispatch(code, status));
+
+    [Fact]
+    public void QueryTimeoutIsServiceUnavailable() =>
+        Assert.IsAssignableFrom<ServiceUnavailableException>(Dispatch("QUERY_TIMEOUT", 503));
+
     [Fact]
     public void RateLimitExceededMaps() =>
         Assert.IsType<RateLimitExceededException>(Dispatch("RATE_LIMIT_EXCEEDED", 429));

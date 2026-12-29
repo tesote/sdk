@@ -7,7 +7,7 @@ RSpec.describe TesoteSdk::V2::Accounts do
   describe '#list' do
     it 'returns AccountList' do
       stub_request(:get, "#{base_url}/v2/accounts")
-        .to_return(status: 200, body: { total: 0, accounts: [], pagination: {} }.to_json)
+        .to_return(status: 200, body: { total: 0, accounts: [], pagination: { total_pages: 0 } }.to_json)
       expect(client.accounts.list).to be_a(TesoteSdk::Models::AccountList)
     end
   end
@@ -15,7 +15,7 @@ RSpec.describe TesoteSdk::V2::Accounts do
   describe '#get' do
     it 'returns an Account' do
       stub_request(:get, "#{base_url}/v2/accounts/a_1")
-        .to_return(status: 200, body: { id: 'a_1', name: 'X', data: {}, bank: {} }.to_json)
+        .to_return(status: 200, body: { account: { id: 'a_1', name: 'X', data: {}, bank: {} } }.to_json)
       expect(client.accounts.get('a_1')).to be_a(TesoteSdk::Models::Account)
     end
 
