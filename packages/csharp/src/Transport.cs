@@ -54,6 +54,9 @@ public sealed class Transport : IAsyncDisposable, IDisposable
     private RateLimitSnapshot _lastRateLimit = RateLimitSnapshot.Empty;
     private bool _disposed;
 
+    // How the pause before a retry is waited out. A test records it instead.
+    internal Func<TimeSpan, CancellationToken, Task> Wait { get; init; } = Task.Delay;
+
     /// <summary>Construct a transport from <see cref="ClientOptions"/>; resolves env-var fallbacks.</summary>
     public Transport(ClientOptions options)
     {
@@ -235,7 +238,7 @@ public sealed class Transport : IAsyncDisposable, IDisposable
             {
                 throw failure;
             }
-            await Task.Delay(Backoff(attempt, retryAfter), cancellationToken).ConfigureAwait(false);
+            await Wait(Backoff(attempt, retryAfter), cancellationToken).ConfigureAwait(false);
         }
     }
 
