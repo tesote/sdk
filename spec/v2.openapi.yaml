@@ -1,5 +1,5 @@
 # Vendored API description, v2. Do not edit by hand: bin/vendor_spec.py writes it.
-# SHA-256 of the document it was made from: 2e9f84d87865e93c79132fb800e7315dcf77f2a8ed2899a1c13048324e66509c
+# SHA-256 of the document it was made from: 8492458e4e9584f969f7e22ead4fc8a6345fc1e3d9021fe69269c21cecc5c6e0
 openapi: 3.1.0
 info:
   title: Tesote API
@@ -196,7 +196,7 @@ info:
         - **Webhook URL**: Enter your HTTPS endpoint (e.g., `https://yourapp.com/webhooks/tesote`)
         - **Description**: Add a descriptive name (e.g., "Production Transaction Notifications")
         - **Status**: Toggle "Active" to enable the webhook
-        - **Important**: Your endpoint must handle both GET (challenge) and POST (events) requests
+        - **Important**: Every event is a POST request. There is no GET request and no challenge to answer
 
          3. **Select Event Types**
         Choose which events trigger notifications:
@@ -230,12 +230,13 @@ info:
     {
       "id": "webhook-delivery-uuid",
       "event": "accounts.created",
-      "created_at": "2024-12-15T10:30:00Z",
+      "created_at": "2024-12-15T10:30:00-05:00",
       "data": {
-        "account_id": "ff8c37c0-b538-4074-936c-bca2943a9773",
+        "id": "ff8c37c0-b538-4074-936c-bca2943a9773",
         "account_name": "Business Checking (...4521)",
-        "currency": "USD",
-        "workspace_id": "workspace-uuid"
+        "account_type": "asset",
+        "created_at": "2024-12-15T10:30:00.000-05:00",
+        "updated_at": "2024-12-15T10:30:00.000-05:00"
       }
     }
     ```
@@ -245,12 +246,13 @@ info:
     {
       "id": "webhook-delivery-uuid",
       "event": "accounts.updated",
-      "created_at": "2024-12-15T10:30:00Z",
+      "created_at": "2024-12-15T10:30:00-05:00",
       "data": {
-        "account_id": "ff8c37c0-b538-4074-936c-bca2943a9773",
+        "id": "ff8c37c0-b538-4074-936c-bca2943a9773",
         "account_name": "Business Checking (...4521)",
-        "changes": ["balance", "status"],
-        "workspace_id": "workspace-uuid"
+        "account_type": "asset",
+        "created_at": "2024-11-02T09:15:00.000-04:00",
+        "updated_at": "2024-12-15T10:30:00.000-05:00"
       }
     }
     ```
@@ -260,14 +262,24 @@ info:
     {
       "id": "webhook-delivery-uuid",
       "event": "sync.updates_available",
-      "created_at": "2024-12-15T10:30:00Z",
+      "created_at": "2024-12-15T10:10:00-05:00",
       "data": {
-        "workspace_id": "workspace-uuid",
-        "accounts_with_updates": ["account-uuid-1", "account-uuid-2"],
-        "update_types": ["transactions", "balances"]
+        "id": "account-uuid-456",
+        "new_ids": ["tx-1234"],
+        "updated_ids": ["tx-1180"],
+        "removed_ids": ["tx-1175"],
+        "new_transactions": 1,
+        "modified_transactions": 1,
+        "removed_transactions": 1,
+        "api_sync_cursor": {
+          "sync_from": "2024-12-15 10:00:00 -0500",
+          "sync_to": "2024-12-15 10:00:30 -0500"
+        }
       }
     }
     ```
+
+    One webhook per account: `data.id` is the account whose transactions changed.
 
     **Important**: The signature is sent in HTTP headers, not in the JSON payload.
 
@@ -325,7 +337,7 @@ info:
     | ① | Bank | Transaction occurs | Variable | ❌ None |
     | ② | User | Initiate **Tesote-to-Bank Sync** | User-initiated | ✅ **You control timing** |
     | ③ | Tesote | Process & store data | < 1 min | ❌ Automatic after step ② |
-    | ④ | Tesote | Send webhook | < 10 sec | ❌ Automatic after step ③ |
+    | ④ | Tesote | Send webhook | < 13 min: sent every 10 minutes, for changes at least 3 minutes old | ❌ Automatic after step ③ |
     | ⑤ | You | Verify & queue **API-Consumer-to-Tesote Sync** | < 10 sec | ✅ **Critical** |
     | ⑥ | You | **API-Consumer-to-Tesote Sync** API call | < 30 sec | ✅ **You implement** |
     | ⑦ | Tesote | Return transaction data | < 5 sec | ❌ Automatic |
@@ -407,7 +419,7 @@ info:
     {
       "id": "webhook-delivery-001",
       "event": "sync.updates_available",
-      "created_at": "2024-12-15T10:00:30Z",
+      "created_at": "2024-12-15T10:10:00-05:00",
       "data": {
         "id": "account-uuid-456",
         "new_ids": ["tx-1234"],
@@ -417,8 +429,8 @@ info:
         "modified_transactions": 0,
         "removed_transactions": 0,
         "api_sync_cursor": {
-          "sync_from": "2024-12-15T10:00:00Z",
-          "sync_to": "2024-12-15T10:00:30Z"
+          "sync_from": "2024-12-15 10:00:00 -0500",
+          "sync_to": "2024-12-15 10:00:30 -0500"
         }
       }
     }
@@ -447,7 +459,7 @@ info:
     {
       "id": "webhook-delivery-002",
       "event": "sync.updates_available",
-      "created_at": "2024-12-15T14:00:15Z",
+      "created_at": "2024-12-15T14:10:00-05:00",
       "data": {
         "id": "account-uuid-456",
         "new_ids": [],
@@ -457,8 +469,8 @@ info:
         "modified_transactions": 1,
         "removed_transactions": 0,
         "api_sync_cursor": {
-          "sync_from": "2024-12-15T14:00:00Z",
-          "sync_to": "2024-12-15T14:00:15Z"
+          "sync_from": "2024-12-15 14:00:00 -0500",
+          "sync_to": "2024-12-15 14:00:15 -0500"
         }
       }
     }
@@ -482,7 +494,7 @@ info:
     {
       "id": "webhook-delivery-003",
       "event": "sync.updates_available",
-      "created_at": "2024-12-16T09:00:45Z",
+      "created_at": "2024-12-16T09:10:00-05:00",
       "data": {
         "id": "account-uuid-456",
         "new_ids": [],
@@ -492,8 +504,8 @@ info:
         "modified_transactions": 1,
         "removed_transactions": 0,
         "api_sync_cursor": {
-          "sync_from": "2024-12-16T09:00:30Z",
-          "sync_to": "2024-12-16T09:00:45Z"
+          "sync_from": "2024-12-16 09:00:30 -0500",
+          "sync_to": "2024-12-16 09:00:45 -0500"
         }
       }
     }
@@ -508,17 +520,19 @@ info:
         # 1. Verify signature
         if not verify_webhook_signature(request.data, request.headers['X-Tesote-Webhook-Signature'],
                                        request.headers['X-Tesote-Webhook-Timestamp'], WEBHOOK_SECRET):
-            return 401
+            return '', 401
 
         # 2. Parse webhook data
         webhook_data = request.json
         if webhook_data['event'] == 'sync.updates_available':
-                     # 3. Queue API-Consumer-to-Tesote Sync job to avoid blocking webhook response
-         sync_queue.enqueue('sync_account_transactions',
-                           account_id=webhook_data['data']['id'],
-                           webhook_id=webhook_data['id'])
+            # 3. Queue API-Consumer-to-Tesote Sync job to avoid blocking webhook response.
+            #    The same event can arrive twice: use a queue that refuses a job id it already has
+            sync_queue.enqueue('sync_account_transactions',
+                               job_id=webhook_data['id'],
+                               account_id=webhook_data['data']['id'],
+                               webhook_id=webhook_data['id'])
 
-        return 200  # Always respond quickly
+        return '', 200  # Always respond quickly
     ```
 
          #### **API-Consumer-to-Tesote Sync Job Handler:**
@@ -592,13 +606,13 @@ info:
     import hashlib
 
     def verify_webhook_signature(payload, signature, timestamp, secret):
-        # Create the signed payload: timestamp.payload
-        signed_payload = f"{timestamp}.{payload}"
+        # Create the signed payload: timestamp.payload, where payload is the raw body, in bytes
+        signed_payload = f"{timestamp}.".encode('utf-8') + payload
 
         # Calculate HMAC signature
         calculated_signature = hmac.new(
             secret.encode('utf-8'),
-            signed_payload.encode('utf-8'),
+            signed_payload,
             hashlib.sha256
         ).hexdigest()
 
@@ -609,14 +623,15 @@ info:
     webhook_secret = "your_hmac_secret_from_dashboard"
     signature = request.headers['X-Tesote-Webhook-Signature']
     timestamp = request.headers['X-Tesote-Webhook-Timestamp']
-    payload = request.body
+    payload = request.get_data()  # The raw bytes, before any JSON parsing
 
     if verify_webhook_signature(payload, signature, timestamp, webhook_secret):
         # Process the webhook payload
         process_tesote_webhook(payload)
+        return '', 200
     else:
         # Reject invalid signature
-        return 401
+        return '', 401
     ```
 
     ### Security Best Practices:
@@ -625,7 +640,7 @@ info:
     - **Do not allow-list by source IP** - Tesote's webhook egress IPs are not fixed and are not published; allow the `User-Agent` through your firewall and trust the signature
     - **Implement idempotency** - Use the `X-Tesote-Webhook-Id` header to handle duplicate deliveries
     - **Return proper HTTP codes** - 200 for success, 4xx/5xx for failures (triggers retry)
-    - **Respond quickly** - Tesote waits up to 10 seconds for responses before timing out, and hangs up on one whose headers go past 256 KB; both are retried
+    - **Respond quickly** - Tesote waits 10 seconds in all for your answer and reads 256 KB of it at most. If your status and headers have not arrived whole by then, the delivery is retried. If they have, your status counts, however the body ends
 
     Configure webhooks through your Tesote Dashboard to receive instant notifications when your data changes.
 
@@ -1196,6 +1211,13 @@ paths:
           `"now"`) we resume from a position stored per API key, which advances as we serve each
           response — so a response your side never processed is skipped on that path. The
           response reports which position was used (`cursor_used`, `cursor_resolved_from`).
+          If the answer to your very first sync is lost, there is no stored cursor to go back
+          to: read `GET /accounts/{accountId}/transactions` with `updated_after` 15 days back, or
+          without it if you have historical sync, every page, and save each transaction. Its `id`
+          there is the `transaction_id` here, and its `status` does not tell `pending`. A removal
+          is not sent twice: a transaction that you have was removed when
+          `GET /transactions/{id}` answers `404`, or when the list of the day that it tells does
+          not have it. Then sync on.
         - **A new API key starts from the window anchor**, not from the previous key's position:
           sharing one account across two keys means each key keeps its own cursor.
         - **`count` limits change events, not transactions.** One transaction can carry several

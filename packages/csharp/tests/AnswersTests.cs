@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -223,10 +222,22 @@ public sealed class AnswersTests
     public async Task AShortRetryAfterIsWaitedForInFull(string header, string inBody, int milliseconds)
     {
         _api.Then(() => Limited(header, inBody)).Answer("{}");
-        using var t = new Transport(_api.Options());
-        var watch = Stopwatch.StartNew();
-        await t.RequestAsync(RequestOptions.Get("/v2/accounts"));
-        Assert.InRange(watch.ElapsedMilliseconds, milliseconds - 20, milliseconds + 500);
+        var waits = new List<TimeSpan>();
+        var over = new TaskCompletionSource();
+        using var t = new Transport(_api.Options())
+        {
+            Wait = (time, _) =>
+            {
+                waits.Add(time);
+                return over.Task;
+            },
+        };
+        var call = t.RequestAsync(RequestOptions.Get("/v2/accounts"));
+        Assert.Equal(TimeSpan.FromMilliseconds(milliseconds), Assert.Single(waits));
+        Assert.Single(_api.Sent);
+        over.SetResult();
+        await call;
+        Assert.Equal(2, _api.Sent.Count);
     }
 
     [Fact]
