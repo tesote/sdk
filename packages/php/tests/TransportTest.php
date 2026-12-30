@@ -89,9 +89,10 @@ final class TransportTest extends TestCase
 
         self::assertSame(['ok' => true], $body);
         self::assertCount(3, $this->curl->calls);
-        // Each wait is drawn from 0 up to 250 and 500 ms, and one of 0 is no sleep.
-        self::assertLessThanOrEqual(2, count($this->sleeps));
-        self::assertLessThanOrEqual(500, max([0, ...$this->sleeps]));
+        self::assertCount(2, $this->sleeps);
+        // Drawn at random, from 0 up to twice as much each time.
+        self::assertLessThanOrEqual(250, $this->sleeps[0]);
+        self::assertLessThanOrEqual(500, $this->sleeps[1]);
     }
 
     public function testHonoursRetryAfterOn429(): void

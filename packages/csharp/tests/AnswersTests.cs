@@ -223,16 +223,21 @@ public sealed class AnswersTests
     {
         _api.Then(() => Limited(header, inBody)).Answer("{}");
         var waits = new List<TimeSpan>();
+        var over = new TaskCompletionSource();
         using var t = new Transport(_api.Options())
         {
             Wait = (time, _) =>
             {
                 waits.Add(time);
-                return Task.CompletedTask;
+                return over.Task;
             },
         };
-        await t.RequestAsync(RequestOptions.Get("/v2/accounts"));
+        var call = t.RequestAsync(RequestOptions.Get("/v2/accounts"));
         Assert.Equal(TimeSpan.FromMilliseconds(milliseconds), Assert.Single(waits));
+        Assert.Single(_api.Sent);
+        over.SetResult();
+        await call;
+        Assert.Equal(2, _api.Sent.Count);
     }
 
     [Fact]

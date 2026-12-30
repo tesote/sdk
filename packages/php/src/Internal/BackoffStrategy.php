@@ -39,13 +39,12 @@ final class BackoffStrategy
 
     public function sleep(int $milliseconds): void
     {
-        if ($milliseconds <= 0) {
-            return;
-        }
         if ($this->sleeper !== null) {
             ($this->sleeper)($milliseconds);
             return;
         }
-        usleep($milliseconds * 1000);
+        if ($milliseconds > 0) {
+            usleep($milliseconds * 1000);
+        }
     }
 }
