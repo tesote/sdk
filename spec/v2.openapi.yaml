@@ -1,5 +1,5 @@
 # Vendored API description, v2. Do not edit by hand: bin/vendor_spec.py writes it.
-# SHA-256 of the document it was made from: 91f3d0138324dbcc4e0aa921261eda7a752ab16a91a783ac7a4f8c5fbb9db627
+# SHA-256 of the document it was made from: dc27bec7bc68313cea6ab05f8dc37cfdfcb72af7db3c4f8fbb42fd6d71e4bf0d
 openapi: 3.1.0
 info:
   title: Tesote API
@@ -525,8 +525,10 @@ info:
         # 2. Parse webhook data
         webhook_data = request.json
         if webhook_data['event'] == 'sync.updates_available':
-            # 3. Queue API-Consumer-to-Tesote Sync job to avoid blocking webhook response
+            # 3. Queue API-Consumer-to-Tesote Sync job to avoid blocking webhook response.
+            #    The same event can arrive twice: use a queue that refuses a job id it already has
             sync_queue.enqueue('sync_account_transactions',
+                               job_id=webhook_data['id'],
                                account_id=webhook_data['data']['id'],
                                webhook_id=webhook_data['id'])
 
@@ -1210,7 +1212,11 @@ paths:
           response — so a response your side never processed is skipped on that path. The
           response reports which position was used (`cursor_used`, `cursor_resolved_from`).
           If the answer to your very first sync is lost, there is no stored cursor to go back
-          to: read those days with `GET /accounts/{accountId}/transactions`, then sync on.
+          to: read `GET /accounts/{accountId}/transactions` with `updated_after` 15 days back,
+          every page of it, and save each transaction. Its `id` there is the `transaction_id`
+          here, and its `status` does not tell `pending`. A removal is not sent twice: a
+          transaction that you have was removed when the list of the day that
+          `GET /transactions/{id}` tells does not have it. Then sync on.
         - **A new API key starts from the window anchor**, not from the previous key's position:
           sharing one account across two keys means each key keeps its own cursor.
         - **`count` limits change events, not transactions.** One transaction can carry several
