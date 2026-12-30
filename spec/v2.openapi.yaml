@@ -1,5 +1,5 @@
 # Vendored API description, v2. Do not edit by hand: bin/vendor_spec.py writes it.
-# SHA-256 of the document it was made from: dc27bec7bc68313cea6ab05f8dc37cfdfcb72af7db3c4f8fbb42fd6d71e4bf0d
+# SHA-256 of the document it was made from: 8492458e4e9584f969f7e22ead4fc8a6345fc1e3d9021fe69269c21cecc5c6e0
 openapi: 3.1.0
 info:
   title: Tesote API
@@ -1212,11 +1212,12 @@ paths:
           response — so a response your side never processed is skipped on that path. The
           response reports which position was used (`cursor_used`, `cursor_resolved_from`).
           If the answer to your very first sync is lost, there is no stored cursor to go back
-          to: read `GET /accounts/{accountId}/transactions` with `updated_after` 15 days back,
-          every page of it, and save each transaction. Its `id` there is the `transaction_id`
-          here, and its `status` does not tell `pending`. A removal is not sent twice: a
-          transaction that you have was removed when the list of the day that
-          `GET /transactions/{id}` tells does not have it. Then sync on.
+          to: read `GET /accounts/{accountId}/transactions` with `updated_after` 15 days back, or
+          without it if you have historical sync, every page, and save each transaction. Its `id`
+          there is the `transaction_id` here, and its `status` does not tell `pending`. A removal
+          is not sent twice: a transaction that you have was removed when
+          `GET /transactions/{id}` answers `404`, or when the list of the day that it tells does
+          not have it. Then sync on.
         - **A new API key starts from the window anchor**, not from the previous key's position:
           sharing one account across two keys means each key keeps its own cursor.
         - **`count` limits change events, not transactions.** One transaction can carry several
