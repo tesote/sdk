@@ -4,13 +4,7 @@
  */
 
 export type PaymentMethodType =
-  | 'bank_account'
-  | 'pago_movil'
-  | 'wire'
-  | 'crypto_wallet'
-  | 'fx_rail'
-  | 'ach'
-  | 'eft';
+  'bank_account' | 'pago_movil' | 'wire' | 'crypto_wallet' | 'fx_rail' | 'ach' | 'eft';
 
 export interface PaymentMethodDetails {
   bank_code?: string;

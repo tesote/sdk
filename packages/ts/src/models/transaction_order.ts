@@ -4,13 +4,7 @@
  */
 
 export type TransactionOrderStatus =
-  | 'draft'
-  | 'pending_approval'
-  | 'approved'
-  | 'processing'
-  | 'completed'
-  | 'failed'
-  | 'cancelled';
+  'draft' | 'pending_approval' | 'approved' | 'processing' | 'completed' | 'failed' | 'cancelled';
 
 export interface Beneficiary {
   name: string;
